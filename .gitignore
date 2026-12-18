@@ -1,9 +1,11 @@
 # 运行时产物（数据与生成的站点，体积大，不进 main 分支）
 archive.db
+archive.db.bak
+archive.db-*
 data/
 viewer/
 config/
-_crawl.log
+_crawl*.log
 _preview_*.png
 _pages/
 __pycache__/

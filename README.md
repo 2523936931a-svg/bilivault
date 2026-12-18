@@ -69,16 +69,31 @@ config/cookies.txt         # 可选
 - **下架后**：再次 `add` 已下架视频时 `view` 接口报错，程序会退出但已有存档不受影响；如需标注状态可手动在 `archive.db` 把 `videos.status` 改成 `notfound` 后执行 `build`。
 - **合规提醒**：评论区含其他用户的公开信息（昵称、头像、IP 属地），弹幕/视频有版权。自用离线备份没问题；**公开部署到公网前请自行评估**，且不要用于商业用途、不要提供视频下载。
 
-## 五、部署到 GitHub Pages（可选）
+## 五、常见问题：412 风控与断点续抓
+
+匿名高频请求评论接口时，B 站会依次触发：`HTTP 412` → 冷却 → 之后一段时间内返回「首页只有 2~3 条评论且 `is_end=true`」的截断假数据。
+
+- 代码已内置防护：`api.py` 遇到 412 会全局冷却（60s → 120s → …）后重试；`cli.py` 识别到「首页不足 10 条但 total 很大」的截断响应时直接报错退出，**不会**把截断数据当成完整快照去误标 `gone`。
+- 一级评论每抓完一页都会落盘到 `data/<bvid>/comments_raw.jsonl` 并更新 `data/<bvid>/crawl_comments.json`；中途失败后再次执行同一条 `add` 命令即可从断点继续。
+- 楼中楼每条主评论的结果缓存在 `data/<bvid>/sub_cache/<rpid>.json`，重跑不会重复请求。
+- 如果 Python 端持续被截断，可以把 `data/<bvid>/crawl_comments.json` 写成 `{"next_offset":"","page":0,"done":true,"all_count":0,"seen_offsets":[],"pinned_written":true,"source":"browser"}` 并自行准备好 `comments_raw.jsonl`（每行 `{"pinned":bool,"rank_hot":int,"r":<接口原始 reply 对象>}`），`add` 会直接跳过翻页、使用这份 raw 数据继续后续流程。
+- 想彻底避免 412：在 `config/cookies.txt` 里写上自己浏览器已登录 B 站的 Cookie（至少 `SESSDATA`），或适当调大 `--interval`（如 1.5~2 秒）。
+
+## 六、部署到 GitHub Pages（已部署）
+
+当前仓库：<https://github.com/2523936931a-svg/bilivault>
+
+- `main` 分支：BiliVault 源代码（不含数据与站点）。
+- `gh-pages` 分支：`viewer/` 生成的静态站点（根目录带 `.nojekyll` 与 `CNAME`）。
+- 临时地址：<https://2523936931a-svg.github.io/bilivault/>
+- 自定义域名：<https://bili.wcjjws7699.cv/>（ola.cv DNS：`CNAME bili → 2523936931a-svg.github.io`）
+
+更新站点时，把新的 `viewer/` 内容同步进 `_pages/` 后提交并推送到 `gh-pages` 分支即可：
 
 ```powershell
-# 在 viewer/ 目录内初始化一个 git 仓库，推到 gh-pages 分支即可（公开仓库首次推送 gh-pages 会自动启用 Pages）
-git init
-git remote add origin https://github.com/<用户名>/bilivault.git
+robocopy viewer _pages /MIR /XD .git
+cd _pages
 git add -A
 git commit -m "deploy"
-git push -u origin gh-pages
+git push origin gh-pages
 ```
-
-自定义域名：在 `viewer/` 下放一个 `CNAME` 文件写子域名（如 `bili.example.com`），再到域名 DNS 面板添加
-`CNAME  bili  ->  <用户名>.github.io`，等几分钟证书签发完成即可。
