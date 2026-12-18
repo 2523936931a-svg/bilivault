@@ -40,37 +40,64 @@ class BiliError(RuntimeError):
 class BiliClient:
     """带节流和退避的 B 站接口客户端。"""
 
-    def __init__(self, cookie: str = "", min_interval: float = 0.42, timeout: int = 20):
+    def __init__(self, cookie: str = "", min_interval: float = 0.6, timeout: int = 20):
         self.cookie = (cookie or "").strip()
         self.min_interval = min_interval
         self.timeout = timeout
         self._last = 0.0
         self.request_count = 0
+        self._cooldown_until = 0.0
+        self._seeded = False
 
     # ---------- low level ----------
     def _throttle(self):
+        now = time.time()
+        if self._cooldown_until > now:
+            wait_c = self._cooldown_until - now
+            print(f"\n  [冷却] 触发风控，等待 {wait_c:.0f}s 后继续…", flush=True)
+            time.sleep(wait_c)
         wait = self.min_interval - (time.monotonic() - self._last)
         if wait > 0:
             time.sleep(wait + random.uniform(0, 0.12))
         self._last = time.monotonic()
+
+    def seed_cookie(self) -> None:
+        """匿名用户也先领一个 buvid3/buvid4（finger/spi），可明显降低 412 风控概率。"""
+        if self._seeded:
+            return
+        self._seeded = True
+        if "buvid3=" in self.cookie:
+            return
+        try:
+            data = self.get_json("https://api.bilibili.com/x/frontend/finger/spi", retries=2)
+            d = data.get("data") or {}
+            if d.get("b_3"):
+                extra = f"buvid3={d.get('b_3', '')}; buvid4={d.get('b_4', '')}"
+                self.cookie = (self.cookie + "; " + extra) if self.cookie else extra
+        except Exception:
+            pass
+
+    def _cool_down(self, seconds: float):
+        self._cooldown_until = max(self._cooldown_until, time.time() + seconds)
 
     def get_bytes(self, url: str, referer: str = "https://www.bilibili.com/",
                   params: dict | None = None, retries: int = 4) -> bytes:
         if params:
             sep = "&" if "?" in url else "?"
             url = url + sep + urllib.parse.urlencode(params)
-        headers = {
-            "User-Agent": UA,
-            "Referer": referer,
-            "Accept": "*/*",
-            "Accept-Language": "zh-CN,zh;q=0.9",
-            "Accept-Encoding": "gzip, deflate",
-            "Origin": "https://www.bilibili.com",
-        }
-        if self.cookie:
-            headers["Cookie"] = self.cookie
+        self.seed_cookie()
         last_err = None
-        for attempt in range(retries):
+        for attempt in range(retries + 1):
+            headers = {
+                "User-Agent": UA,
+                "Referer": referer,
+                "Accept": "*/*",
+                "Accept-Language": "zh-CN,zh;q=0.9",
+                "Accept-Encoding": "gzip, deflate",
+                "Origin": "https://www.bilibili.com",
+            }
+            if self.cookie:
+                headers["Cookie"] = self.cookie
             self._throttle()
             self.request_count += 1
             req = urllib.request.Request(url, headers=headers)
@@ -95,7 +122,11 @@ class BiliClient:
                     url = f"{base}{sep}_r={random.randint(100000, 999999)}"
                     time.sleep(0.5 + random.uniform(0, 0.8))
                     continue
-                if e.code in (412, 429, 500, 502, 503, 504):
+                if e.code == 412:
+                    # 风控：全局冷却时间逐步拉长（60s → 120s → 180s …）
+                    self._cool_down(min(240, 60 * (attempt + 1)))
+                    continue
+                if e.code in (429, 500, 502, 503, 504):
                     time.sleep(min(30, 2.2 * (2 ** attempt)) + random.uniform(0, 1))
                     continue
                 raise
@@ -106,14 +137,16 @@ class BiliClient:
 
     def get_json(self, url: str, referer: str = "https://www.bilibili.com/",
                  params: dict | None = None, retries: int = 4) -> dict:
-        data = json.loads(self.get_bytes(url, referer, params, retries).decode("utf-8", "replace"))
-        code = data.get("code")
-        if code not in (0, None):
+        for attempt in range(6):
+            data = json.loads(self.get_bytes(url, referer, params, retries).decode("utf-8", "replace"))
+            code = data.get("code")
+            if code in (0, None):
+                return data
             if code in (-412, -799, -509):
-                time.sleep(8 + random.uniform(0, 4))
-                return self.get_json(url, referer, params, retries)
+                self._cool_down(min(240, 60 * (attempt + 1)))
+                continue
             raise BiliError(code, str(data.get("message") or data.get("msg") or ""))
-        return data
+        raise BiliError(-412, "接口持续风控（code -412）")
 
     # ---------- helpers ----------
     @staticmethod
@@ -169,6 +202,23 @@ class BiliClient:
             if seg > max_seg:
                 break
         return list(out.values())
+
+    def danmaku_xml(self, cid: int) -> list[dict]:
+        """旧版 XML 弹幕池（x/v1/dm/list.so），作为 seg.so 的补充（单段池上限更高）。"""
+        try:
+            raw = self.get_bytes(f"https://api.bilibili.com/x/v1/dm/list.so?oid={cid}", retries=2)
+        except Exception:
+            return []
+        return parse_danmaku_xml(raw)
+
+    def comments_page(self, aid: int, bvid: str, offset: str = "") -> dict:
+        """评论主列表的一页（「热门」排序，游标分页）。返回 data 字段。"""
+        referer = f"https://www.bilibili.com/video/{bvid}/"
+        params = {"oid": aid, "type": 1, "mode": 3, "plat": 1, "web_location": 1315875}
+        if offset:
+            params["pagination_str"] = json.dumps({"offset": offset}, separators=(",", ":"))
+        data = self.get_json("https://api.bilibili.com/x/v2/reply/main", referer=referer, params=params)
+        return data.get("data") or {}
 
     def comments_all(self, aid: int, bvid: str, progress=None, max_pages: int = 0) -> list[dict]:
         """按「热门」游标翻页抓取全部一级评论，并合并置顶评论。"""
@@ -316,6 +366,36 @@ def parse_danmaku_seg(raw: bytes) -> list[dict]:
         if e["dmid"] and e["content"]:
             items.append(e)
     return items
+
+
+def parse_danmaku_xml(raw: bytes) -> list[dict]:
+    """解析 XML 弹幕：<d p="progress秒,模式,字号,颜色,ctime,池,mid_hash,dmid,...">内容</d>"""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(raw)
+    except Exception:
+        return []
+    out: list[dict] = []
+    for d in root.iter("d"):
+        p = (d.get("p") or "").split(",")
+        if len(p) < 8:
+            continue
+        try:
+            out.append({
+                "dmid": p[7].strip(),
+                "progress": int(float(p[0]) * 1000),
+                "mode": int(float(p[1])),
+                "fontsize": int(float(p[2])),
+                "color": int(p[3]),
+                "ctime": int(float(p[4])),
+                "pool": int(p[5]) if p[5].lstrip("-").isdigit() else 0,
+                "mid_hash": p[6],
+                "content": d.text or "",
+                "weight": 0,
+            })
+        except Exception:
+            continue
+    return out
 
 
 # ---------- 评论字段归一化 ----------

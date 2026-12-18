@@ -2,7 +2,7 @@
 """BiliVault 命令行入口。
 
 用法：
-    python -m bilivault add <BV号|链接>     抓取并生成离线查看器
+    python -m bilivault add <BV号|链接>     抓取并生成离线查看器（可重复执行做增量同步）
     python -m bilivault build [BV号]        用已有数据重建查看器
     python -m bilivault list                列出所有存档
     python -m bilivault serve [--port N]    本地静态服务器预览
@@ -23,7 +23,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from . import render
-from .api import BiliClient, BiliError, UA, norm_comment, norm_user
+from .api import BiliClient, BiliError, UA, norm_comment
 from .store import Store
 
 BJ_TZ = timezone(timedelta(hours=8))
@@ -127,10 +127,85 @@ def _download_video(root: str, bvid: str) -> bool:
     return False
 
 
+def _crawl_comment_pages(client: BiliClient, aid: int, bvid: str, data_dir: str, max_pages: int = 0) -> dict:
+    """把所有一级评论分页写入 data/<bvid>/comments_raw.jsonl，支持断点续抓。
+
+    返回 state：{next_offset, page, done, all_count, seen_offsets, pinned_written, got}
+    """
+    state_file = os.path.join(data_dir, "crawl_comments.json")
+    jsonl_file = os.path.join(data_dir, "comments_raw.jsonl")
+    fresh = {"next_offset": "", "page": 0, "done": False, "all_count": 0,
+             "seen_offsets": [], "pinned_written": False}
+    state = dict(fresh)
+    if os.path.exists(state_file) and os.path.exists(jsonl_file):
+        try:
+            loaded = json.load(open(state_file, "r", encoding="utf-8"))
+            if isinstance(loaded, dict) and "next_offset" in loaded:
+                state = {**fresh, **loaded}
+        except Exception:
+            pass
+    if state.get("done"):
+        # 上一次全量抓取已结束：这次开始一轮新的同步
+        state = dict(fresh)
+        open(jsonl_file, "w", encoding="utf-8").close()
+    elif not os.path.exists(jsonl_file):
+        open(jsonl_file, "w", encoding="utf-8").close()
+
+    if state["page"] > 0:
+        log(f"  发现未完成进度：已到第 {state['page']} 页，继续往后抓…"
+            f"（想从头重抓请删除 data/{bvid}/crawl_comments.json 与 comments_raw.jsonl）")
+
+    got = 0
+    with open(jsonl_file, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                got += 1
+
+    pages_this_run = 0
+    with open(jsonl_file, "a", encoding="utf-8") as fh:
+        while not state["done"]:
+            if max_pages and pages_this_run >= max_pages:
+                break
+            d = client.comments_page(aid, bvid, state["next_offset"])
+            replies = d.get("replies") or []
+            cursor = d.get("cursor") or {}
+            if not state.get("pinned_written"):
+                top = d.get("top") or {}
+                if isinstance(top, dict) and top.get("upper"):
+                    fh.write(json.dumps({"pinned": True, "rank_hot": -2, "r": top["upper"]}, ensure_ascii=False) + "\n")
+                trs = d.get("top_replies") or []
+                for i, tr in enumerate(trs):
+                    fh.write(json.dumps({"pinned": True, "rank_hot": -(len(trs) - i), "r": tr}, ensure_ascii=False) + "\n")
+                state["pinned_written"] = True
+            base_rank = state["page"] * 20
+            for i, r in enumerate(replies):
+                fh.write(json.dumps({"pinned": False, "rank_hot": base_rank + i + 1, "r": r}, ensure_ascii=False) + "\n")
+            fh.flush()
+            state["page"] += 1
+            pages_this_run += 1
+            got += len(replies)
+            state["all_count"] = int(cursor.get("all_count") or state.get("all_count") or 0)
+            nxt = ((cursor.get("pagination_reply") or {}).get("next_offset")) or ""
+            seen_off = state.setdefault("seen_offsets", [])
+            if cursor.get("is_end") or not nxt or nxt in seen_off or state["page"] >= 2500 or not replies:
+                state["done"] = True
+            else:
+                seen_off.append(nxt)
+                state["next_offset"] = nxt
+            with open(state_file, "w", encoding="utf-8") as sf:
+                json.dump(state, sf, ensure_ascii=False)
+            if state["page"] % 5 == 0 or state["done"] or pages_this_run == 1:
+                sys.stdout.write(f"\r  第 {state['page']} 页 · 已抓约 {got} 条 / 共约 {state['all_count']} 条")
+                sys.stdout.flush()
+    sys.stdout.write("\n")
+    state["got"] = got
+    return state
+
+
 def cmd_add(args):
     root = os.path.abspath(args.root)
     store = Store(os.path.join(root, "archive.db"))
-    client = BiliClient(cookie=load_cookie(root))
+    client = BiliClient(cookie=load_cookie(root), min_interval=args.interval)
     parsed = BiliClient.parse_input(args.target)
     started = now_iso()
     view = client.view(bvid=parsed.get("bvid"), aid=parsed.get("aid"))
@@ -147,7 +222,7 @@ def cmd_add(args):
     log("=" * 64)
 
     # 1) 元数据 + 封面 + 标签
-    log("[1/7] 保存视频元数据、封面、标签…")
+    log("[1/6] 保存视频元数据、封面、标签…")
     store.save_video(view, video_local=None)
     owner = view.get("owner") or {}
     if view.get("pic"):
@@ -159,67 +234,98 @@ def cmd_add(args):
     log(f"  标题：{view.get('title')}")
     log(f"  播放 {view.get('stat', {}).get('view')} · 弹幕 {view.get('stat', {}).get('danmaku')} · 评论 {view.get('stat', {}).get('reply')} · 标签 {len(tags)} 个")
 
-    # 2) 弹幕
-    log("[2/7] 抓取弹幕（protobuf 分段接口）…")
-    dm_raw = client.danmaku(cid, duration)
+    # 2) 弹幕：seg.so（protobuf）+ XML 弹幕池（两边取并集）
+    log("[2/6] 抓取弹幕（protobuf 分段接口 + XML 弹幕池）…")
+    dm_seg = client.danmaku(cid, duration)
+    dm_xml = client.danmaku_xml(cid)
+    dm_all: dict[str, dict] = {str(d["dmid"]): d for d in dm_seg}
+    added_xml = 0
+    for d in dm_xml:
+        if str(d["dmid"]) not in dm_all:
+            dm_all[str(d["dmid"])] = d
+            added_xml += 1
+    dm_raw = list(dm_all.values())
     new_d, seen_d = store.save_danmaku(bvid, cid, dm_raw)
-    gone_d = store.finalize_danmaku(bvid, seen_d) if not args.max_pages else 0
-    log(f"  弹幕 {len(dm_raw)} 条（新增 {new_d}，本轮不可见 {gone_d}）")
+    log(f"  弹幕 {len(dm_raw)} 条（seg {len(dm_seg)} + XML 补充 {added_xml}；新增 {new_d}）")
 
-    # 3) 一级评论
-    log("[3/7] 抓取全部一级评论（热门排序游标翻页）…")
+    # 3) 一级评论（断点续抓）
+    log("[3/6] 抓取全部一级评论（热门排序游标翻页，支持断点续抓）…")
+    state = _crawl_comment_pages(client, aid, bvid, data_dir, max_pages=args.max_pages)
+    if not state["done"]:
+        log(f"  本轮未抓完（进度已保存到第 {state['page']} 页）。再次运行同一条 add 命令即可从断点继续。")
+        return
 
-    def _cb(page_no, got, total):
-        if page_no % 5 == 0 or page_no == 1:
-            sys.stdout.write(f"\r  第 {page_no} 页 · 已抓 {got} 条 / 共约 {total} 条")
-            sys.stdout.flush()
+    gone_d = store.finalize_danmaku(bvid, seen_d)
+    log(f"  一级评论抓取完成：{state['page']} 页，约 {state['got']} 条（含置顶）；弹幕本轮不可见 {gone_d} 条")
 
-    tops_raw = client.comments_all(aid, bvid, progress=_cb, max_pages=args.max_pages)
-    sys.stdout.write("\n")
-    norm_tops = []
+    # 4) 归一化 + 楼中楼（每条主评论的楼中楼结果缓存在 data/<bvid>/sub_cache/<rpid>.json）
+    log("[4/6] 解析评论并抓取楼中楼回复…")
+    tops: list[dict] = []
+    with open(os.path.join(data_dir, "comments_raw.jsonl"), "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                tops.append(json.loads(line))
+            except Exception:
+                continue
+
+    sub_dir = os.path.join(data_dir, "sub_cache")
+    os.makedirs(sub_dir, exist_ok=True)
     emote_urls: dict[str, str] = {}
-    for r in tops_raw:
-        nt = norm_comment(r, is_top=True, rank_hot=r.get("_rank_hot"), pinned=bool(r.get("_pinned")))
-        norm_tops.append(nt)
-        for name, em in ((r.get("content") or {}).get("emotes") or {}).items():
+    all_comments: list[dict] = []
+    sub_total = 0
+
+    def _collect_emotes(raw: dict):
+        for name, em in ((raw.get("content") or {}).get("emotes") or {}).items():
             u = (em or {}).get("url")
             if u:
                 emote_urls[name] = u
-    log(f"  一级评论 {len(norm_tops)} 条")
 
-    # 4) 楼中楼
-    log("[4/7] 抓取楼中楼回复…")
-    all_comments = list(norm_tops)
-    sub_total = 0
-    for i, (raw, nt) in enumerate(zip(tops_raw, norm_tops)):
+    for i, ent in enumerate(tops):
+        raw = ent.get("r") or {}
+        nt = norm_comment(raw, is_top=True, rank_hot=ent.get("rank_hot"), pinned=bool(ent.get("pinned")))
+        all_comments.append(nt)
+        _collect_emotes(raw)
         need = int(nt.get("rcount") or 0)
         if need > 0:
-            preview = raw.get("replies") or []
-            if len(preview) >= need:
-                subs_raw = preview
-            else:
-                subs_raw = client.sub_replies(aid, bvid, nt["rpid"], need)
-                seen_sub = {str(x.get("rpid_str") or x.get("rpid")) for x in subs_raw}
-                for p in preview:
-                    pid = str(p.get("rpid_str") or p.get("rpid"))
-                    if pid not in seen_sub:
-                        subs_raw.append(p)
+            rpid = nt["rpid"]
+            cache_file = os.path.join(sub_dir, f"{rpid}.json")
+            subs_raw = None
+            if os.path.exists(cache_file):
+                try:
+                    subs_raw = json.load(open(cache_file, "r", encoding="utf-8"))
+                except Exception:
+                    subs_raw = None
+            if subs_raw is None:
+                preview = raw.get("replies") or []
+                if len(preview) >= need:
+                    subs_raw = preview
+                else:
+                    subs_raw = client.sub_replies(aid, bvid, rpid, need)
+                    seen_sub = {str(x.get("rpid_str") or x.get("rpid")) for x in subs_raw}
+                    for p in preview:
+                        pid = str(p.get("rpid_str") or p.get("rpid"))
+                        if pid not in seen_sub:
+                            subs_raw.append(p)
+                try:
+                    with open(cache_file, "w", encoding="utf-8") as cf:
+                        json.dump(subs_raw, cf, ensure_ascii=False)
+                except Exception:
+                    pass
             for sr in subs_raw:
-                sc = norm_comment(sr, is_top=False, root_override=nt["rpid"])
+                sc = norm_comment(sr, is_top=False, root_override=rpid)
                 all_comments.append(sc)
                 sub_total += 1
-                for name, em in ((sr.get("content") or {}).get("emotes") or {}).items():
-                    u = (em or {}).get("url")
-                    if u:
-                        emote_urls[name] = u
-        if (i + 1) % 25 == 0 or i + 1 == len(norm_tops):
-            sys.stdout.write(f"\r  已处理主评论 {i + 1}/{len(norm_tops)} · 楼中楼 {sub_total} 条")
+                _collect_emotes(sr)
+        if (i + 1) % 25 == 0 or i + 1 == len(tops):
+            sys.stdout.write(f"\r  已处理主评论 {i + 1}/{len(tops)} · 楼中楼 {sub_total} 条")
             sys.stdout.flush()
     sys.stdout.write("\n")
 
     # 5) 入库
-    log("[5/7] 写入 SQLite 并做快照比对…")
-    """去重：以 rpid 为准"""
+    log("[5/6] 写入 SQLite 并做快照比对…")
     uniq: dict[str, dict] = {}
     for c in all_comments:
         uniq[c["rpid"]] = c
@@ -231,11 +337,11 @@ def cmd_add(args):
                                "level": c["level"], "sex": c["sex"], "vip_status": c["vip_status"]}
     store.save_users(list(users.values()))
     new_c, seen_c = store.save_comments(bvid, all_comments)
-    gone_c = store.finalize_comments(bvid, seen_c) if not args.max_pages else 0
+    gone_c = store.finalize_comments(bvid, seen_c)
     log(f"  评论总计 {len(all_comments)} 条（新增 {new_c}，本轮不可见 {gone_c}） · 用户 {len(users)} 个")
 
-    # 6) 头像、表情、视频
-    log("[6/7] 下载头像 / 表情 / 视频…")
+    # 6) 头像、表情、视频 + 构建查看器
+    log("[6/6] 下载头像 / 表情 / 视频并生成离线查看器…")
     av_cache = os.path.join(root, "data", "avatars")
     os.makedirs(av_cache, exist_ok=True)
     todo = [(m, u["avatar"]) for m, u in users.items() if u.get("avatar")]
@@ -275,11 +381,8 @@ def cmd_add(args):
     else:
         log("  已跳过视频下载（--no-video）")
 
-    # 7) 构建查看器
-    log("[7/7] 生成离线查看器…")
     finished = now_iso()
-    store.add_run(bvid, started, finished, new_c, gone_c, new_d, gone_d,
-                  note="full" if not args.max_pages else "partial")
+    store.add_run(bvid, started, finished, new_c, gone_c, new_d, gone_d, note="full")
     info = render.build_video(store, root, bvid)
     render.build_library(store, root)
     log("完成：" + info)
@@ -307,7 +410,7 @@ def cmd_list(args):
         return
     for r in rows:
         stat = json.loads(r["stat_json"] or "{}")
-        log(f"{r['bvid']}  {r['status'] or 'normal':8s}  {r['title'][:40]:40s}  播放 {stat.get('view', 0)} · 弹幕 {stat.get('danmaku', 0)} · 评论 {stat.get('reply', 0)}  [{r['first_seen']}]")
+        log(f"{r['bvid']}  {r['status'] or 'normal':8s}  {(r['title'] or '')[:40]:40s}  播放 {stat.get('view', 0)} · 弹幕 {stat.get('danmaku', 0)} · 评论 {stat.get('reply', 0)}  [{r['first_seen']}]")
 
 
 def cmd_serve(args):
@@ -317,6 +420,7 @@ def cmd_serve(args):
     root = os.path.abspath(args.root)
     directory = os.path.join(root, "viewer")
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
+    socketserver.TCPServer.allow_reuse_address = True
     with socketserver.TCPServer(("127.0.0.1", args.port), handler) as httpd:
         log(f"服务已启动： http://127.0.0.1:{args.port}/")
         try:
@@ -333,7 +437,8 @@ def main(argv=None):
     p_add = sub.add_parser("add", help="抓取视频并生成离线查看器")
     p_add.add_argument("target", help="BV 号 / av 号 / 视频链接")
     p_add.add_argument("--no-video", action="store_true", help="不下载视频本体")
-    p_add.add_argument("--max-pages", type=int, default=0, help="只抓前 N 页评论（调试用）")
+    p_add.add_argument("--max-pages", type=int, default=0, help="本次最多再抓 N 页一级评论（可断点续抓）")
+    p_add.add_argument("--interval", type=float, default=0.6, help="请求间隔秒数（默认 0.6，遇到 412 会自动冷却重试）")
     p_add.set_defaults(func=cmd_add)
 
     p_b = sub.add_parser("build", help="用数据库重建查看器")
