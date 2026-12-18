@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BiliVault · 离线存档库</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="bili-header">
+  <div class="inner">
+    <a class="bili-logo" href="index.html">bilibili<span class="tag">离线存档</span></a>
+    <nav class="top-nav"><a href="index.html">存档库</a></nav>
+    <div class="header-right" style="margin-left:auto"><span id="libCount"></span><span class="header-avatar">档</span></div>
+  </div>
+</header>
+
+<div class="lib-wrap">
+  <div class="lib-head">
+    <h1>BiliVault 存档库</h1>
+    <span class="sub">视频 / 弹幕 / 评论区 · 离线快照</span>
+  </div>
+  <p class="lib-desc">这里存放个人离线备份的 B 站视频页面：打开后上方是本地视频与弹幕层，下方是完整评论区（头像、昵称、等级、IP 属地、楼中楼）与原弹幕列表。原视频即使下架，也仍可在这里查看当日的样子。</p>
+  <div class="lib-grid" id="libGrid"></div>
+  <div class="empty-tip" id="libEmpty" hidden>还没有存档，先运行 <code>python -m bilivault add &lt;BV号&gt;</code></div>
+</div>
+
+<footer class="bili-footer">
+  <div><span class="pink">BiliVault</span> · 个人离线备份 · 页面内容版权归原作者及哔哩哔哩所有，仅供存档学习，请勿传播</div>
+</footer>
+
+<script src="library.js"></script>
+<script>
+(function () {
+  var L = window.__LIBRARY__ || [];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fmtNum(n) { n = Number(n) || 0; if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万'; return String(n); }
+  document.getElementById('libCount').textContent = '共 ' + L.length + ' 条存档';
+  var grid = document.getElementById('libGrid');
+  if (!L.length) { document.getElementById('libEmpty').hidden = false; return; }
+  grid.innerHTML = L.map(function (v) {
+    return '<a class="lib-card" href="v/' + encodeURIComponent(v.bvid) + '/index.html">' +
+      '<div class="lib-thumb"><img src="v/' + encodeURIComponent(v.bvid) + '/' + esc(v.cover) + '" alt="" loading="lazy">' +
+      (v.status === 'notfound' ? '<span class="lib-badge down">已下架 · 本地快照</span>' : '<span class="lib-badge">离线存档</span>') +
+      '<span class="lib-badge" style="left:auto;right:8px">' + esc(v.duration_text || '') + '</span></div>' +
+      '<div class="lib-body"><div class="lib-title">' + esc(v.title) + '</div>' +
+      '<div class="lib-up">UP：' + esc(v.owner) + '</div>' +
+      '<div class="lib-stats"><span>▶ ' + fmtNum(v.view) + '</span><span>弹幕 ' + fmtNum(v.danmaku) + '</span><span>评论 ' + fmtNum(v.reply) + '</span></div></div>' +
+      '<div class="lib-foot"><span>采集于 ' + esc(v.archived_at) + '</span><span>' + esc(v.bvid) + '</span></div></a>';
+  }).join('');
+})();
+</script>
+</body>
+</html>

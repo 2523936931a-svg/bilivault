@@ -1,0 +1,1 @@
+window.__LIBRARY__ = [{"bvid":"BV1oxmZz4EPL","title":"苏轼×辛弃疾｜两大豪放派词人，以词会友，言出即法随","owner":"时命AIGC","cover":"cover.jpg","status":"normal","archived_at":"2026-12-19 01:07","duration_text":"2:03","view":1726750,"danmaku":1335,"reply":6742}];

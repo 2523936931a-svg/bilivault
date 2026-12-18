@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>苏轼×辛弃疾｜两大豪放派词人，以词会友，言出即法随_哔哩哔哩_bilibili</title>
+<meta name="description" content="BiliVault 离线存档 · 视频、弹幕与评论区本地留档">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header class="bili-header">
+  <div class="inner">
+    <a class="bili-logo" href="../../index.html" title="返回存档库">bilibili<span class="tag">离线存档</span></a>
+    <nav class="top-nav">
+      <a href="../../index.html">首页</a><a href="javascript:void(0)">番剧</a><a href="javascript:void(0)">直播</a>
+      <a href="javascript:void(0)">游戏中心</a><a href="javascript:void(0)">会员购</a><a href="javascript:void(0)">漫画</a><a href="javascript:void(0)">赛事</a>
+    </nav>
+    <div class="header-search">
+      <input id="headerSearch" placeholder="搜索" disabled>
+      <span class="search-btn" id="headerSearchBtn">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M10 2a8 8 0 1 0 4.9 14.3l5.4 5.4 1.4-1.4-5.4-5.4A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z"/></svg>
+      </span>
+    </div>
+    <div class="header-right">
+      <span>本地存档</span>
+      <span class="header-avatar">档</span>
+    </div>
+  </div>
+</header>
+
+<main class="main">
+  <div class="col-left">
+    <h1 class="video-title" id="titleText">加载中…</h1>
+    <div class="video-meta" id="metaRow"></div>
+
+    <div class="player-wrap">
+      <div class="player paused" id="player">
+        <video id="video" preload="metadata" playsinline poster="cover.jpg"></video>
+        <div class="player-no-video" id="noVideo" hidden>本地未保存视频文件<br>（弹幕、评论与元数据仍可浏览）</div>
+        <canvas class="dm-canvas" id="dmCanvas"></canvas>
+        <div class="player-mask" id="playerMask"></div>
+        <div class="dm-note" id="dmNote"></div>
+        <div class="big-play" id="bigPlay" title="播放">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>
+        </div>
+
+        <div class="dm-settings" id="dmSettings">
+          <div class="row"><label>不透明度</label><input type="range" id="setOpacity" min="20" max="100" value="90"><span class="val" id="valOpacity">90%</span></div>
+          <div class="row"><label>弹幕字号</label><input type="range" id="setScale" min="60" max="160" value="100"><span class="val" id="valScale">100%</span></div>
+          <div class="row"><label>弹幕速度</label><input type="range" id="setSpeed" min="50" max="200" value="100"><span class="val" id="valSpeed">1.0x</span></div>
+        </div>
+
+        <div class="player-controls" id="playerControls">
+          <div class="progress" id="progress">
+            <div class="track">
+              <div class="buffered" id="progressBuffered"></div>
+              <div class="played" id="progressPlayed"></div>
+              <div class="thumb" id="progressThumb"></div>
+            </div>
+          </div>
+          <div class="ctrl-row">
+            <button class="ctrl-btn" id="btnPlay" title="播放/暂停（空格）">
+              <svg class="icon" viewBox="0 0 24 24" id="playIcon"><path d="M7 4.5v15l13-7.5z"/></svg>
+            </button>
+            <span class="ctrl-btn time-label" id="timeLabel">00:00 / 00:00</span>
+            <span class="ctrl-spacer"></span>
+            <button class="ctrl-btn dm-toggle" id="btnDm" title="弹幕开关">
+              <span>弹</span><span class="check"><svg class="icon" viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></span>
+            </button>
+            <button class="ctrl-btn" id="btnDmSet" title="弹幕设置">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M19.4 13a7.8 7.8 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.3 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.8 7.8 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.3-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+            </button>
+            <button class="ctrl-btn" id="btnVol" title="静音">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
+            </button>
+            <button class="ctrl-btn rate" id="btnRate" title="倍速">1.0x</button>
+            <button class="ctrl-btn" id="btnFs" title="全屏">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zm10-5h5v5h-2V6h-3zM4 15h2v3h3v2H4zm14 3v-3h2v5h-5v-2z"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="danmaku-bar">
+      <span class="dm-count" id="dmBarCount"></span>
+      <div class="dm-input" id="dmFakeInput">发个友善的弹幕见证当下（离线存档，仅可浏览）</div>
+      <button class="send" disabled>发送</button>
+    </div>
+
+    <div class="action-row" id="actionRow"></div>
+
+    <div class="video-info">
+      <p class="desc collapsed" id="descText"></p>
+      <button class="desc-toggle" id="descToggle">展开更多</button>
+      <div class="tags" id="tagsRow"></div>
+    </div>
+
+    <section class="comments" id="comments">
+      <div class="comments-head">
+        <h2>评论 <span class="count" id="commentCount"></span></h2>
+        <div class="sort-tabs" id="sortTabs">
+          <button data-sort="hot" class="active">最热</button><span style="color:#e3e5e7">|</span><button data-sort="new">最新</button>
+        </div>
+        <div class="c-search">
+          <input id="cSearch" placeholder="搜索评论" autocomplete="off">
+          <button id="cSearchBtn">搜索</button>
+        </div>
+      </div>
+
+      <div class="comment-input">
+        <img class="avatar" src="../../assets/avatar-default.svg" alt="">
+        <div class="fake-input">离线存档 · 评论区仅可浏览，不能发布内容</div>
+        <button class="send-btn" disabled>发布</button>
+      </div>
+
+      <div class="comment-list" id="commentList"></div>
+      <div class="load-more-wrap">
+        <button class="load-more" id="loadMore">加载更多</button>
+        <div class="list-end" id="listEnd" hidden>没有更多评论了</div>
+      </div>
+    </section>
+  </div>
+
+  <aside class="col-right">
+    <div class="up-card">
+      <div class="up-main">
+        <img class="up-avatar" id="upAvatar" src="../../assets/avatar-default.svg" alt="">
+        <div style="min-width:0">
+          <div class="up-name" id="upName"></div>
+          <div class="up-sign" id="upSign"></div>
+        </div>
+      </div>
+      <div class="up-btns">
+        <button class="btn-pink" title="离线存档不可操作">关注</button>
+        <button class="btn-ghost" title="离线存档不可操作">充电</button>
+      </div>
+    </div>
+
+    <div class="dm-card">
+      <div class="dm-card-head">
+        <span>弹幕列表 <span class="count" id="dmSideCount"></span></span>
+        <span class="hint">点击行可跳转</span>
+      </div>
+      <div class="dm-table" id="dmTable">
+        <div class="dm-row head"><span>时间</span><span>弹幕内容</span><span class="d">发送时间</span></div>
+        <div id="dmRows"></div>
+      </div>
+    </div>
+
+    <div class="side-card" id="sideMoreCard" hidden>
+      <h3>接下来播放</h3>
+      <div class="side-list" id="sideMoreList"></div>
+    </div>
+
+    <div class="side-card">
+      <h3>关于这个存档</h3>
+      <div class="side-empty" id="archiveInfo"></div>
+    </div>
+  </aside>
+</main>
+
+<footer class="bili-footer">
+  <div><span class="pink">BiliVault</span> · 个人离线备份 · 页面内容版权归原作者及哔哩哔哩所有，仅供存档学习，请勿传播</div>
+  <div id="footerInfo"></div>
+</footer>
+
+<script src="data.js"></script>
+<script src="../../assets/app.js"></script>
+</body>
+</html>
