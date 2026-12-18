@@ -145,6 +145,11 @@ def _crawl_comment_pages(client: BiliClient, aid: int, bvid: str, data_dir: str,
                 state = {**fresh, **loaded}
         except Exception:
             pass
+    if state.get("done") and state.get("source") == "browser":
+        # 由浏览器端（真实浏览器指纹）抓取完成的 raw 数据，直接进入后续流程
+        got = sum(1 for line in open(jsonl_file, encoding="utf-8") if line.strip())
+        state["got"] = got
+        return state
     if state.get("done"):
         # 上一次全量抓取已结束：这次开始一轮新的同步
         state = dict(fresh)
@@ -170,6 +175,10 @@ def _crawl_comment_pages(client: BiliClient, aid: int, bvid: str, data_dir: str,
             d = client.comments_page(aid, bvid, state["next_offset"])
             replies = d.get("replies") or []
             cursor = d.get("cursor") or {}
+            all_count = int(cursor.get("all_count") or state.get("all_count") or 0)
+            # 风控识别：被限流时接口会退化成「只给 2~3 条 + is_end=true」的假末页
+            if state["page"] == 0 and len(replies) < 10 and all_count > len(replies) + 10:
+                raise BiliError("STUB", f"评论接口返回被风控截断（首页仅 {len(replies)} 条 / 共 {all_count} 条），请稍后再试")
             if not state.get("pinned_written"):
                 top = d.get("top") or {}
                 if isinstance(top, dict) and top.get("upper"):
@@ -286,8 +295,13 @@ def cmd_add(args):
             if u:
                 emote_urls[name] = u
 
+    seen_top: set[str] = set()
     for i, ent in enumerate(tops):
         raw = ent.get("r") or {}
+        rp = str(raw.get("rpid_str") or raw.get("rpid") or "")
+        if rp in seen_top:
+            continue  # 同一 rpid 只保留第一条（热门排序优先于后补的时间序）
+        seen_top.add(rp)
         nt = norm_comment(raw, is_top=True, rank_hot=ent.get("rank_hot"), pinned=bool(ent.get("pinned")))
         all_comments.append(nt)
         _collect_emotes(raw)
