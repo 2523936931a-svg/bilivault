@@ -292,6 +292,7 @@ class BiliClient:
             if len(out) >= total or len(out) >= count:
                 break
             pn += 1
+            time.sleep(random.uniform(0.3, 0.8))
         return out
 
 

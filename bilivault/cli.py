@@ -14,6 +14,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -194,6 +195,8 @@ def _crawl_comment_pages(client: BiliClient, aid: int, bvid: str, data_dir: str,
                 state["next_offset"] = nxt
             with open(state_file, "w", encoding="utf-8") as sf:
                 json.dump(state, sf, ensure_ascii=False)
+            if state["page"] % 15 == 0 and not state["done"]:
+                time.sleep(random.uniform(4, 9))
             if state["page"] % 5 == 0 or state["done"] or pages_this_run == 1:
                 sys.stdout.write(f"\r  第 {state['page']} 页 · 已抓约 {got} 条 / 共约 {state['all_count']} 条")
                 sys.stdout.flush()
