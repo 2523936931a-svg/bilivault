@@ -1,0 +1,286 @@
+# -*- coding: utf-8 -*-
+"""BiliVault 离线冒烟测试：不联网，只用合成数据验证解析 / 导入 / 存储 / 渲染链路。
+
+运行：  python -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from bilivault import cli, render  # noqa: E402
+from bilivault.api import norm_comment, parse_danmaku_xml  # noqa: E402
+from bilivault.store import Store  # noqa: E402
+
+
+def _read(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def _load_json(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def make_reply(rpid, mid=1001, uname="测试用户", msg="hello", rcount=0, **extra):
+    r = {
+        "rpid": rpid,
+        "rpid_str": str(rpid),
+        "oid": 123,
+        "type": 1,
+        "root": 0,
+        "parent": 0,
+        "ctime": 1700000000,
+        "like": 7,
+        "rcount": rcount,
+        "count": rcount,
+        "content": {"message": msg},
+        "member": {
+            "mid": mid, "uname": uname, "avatar": "https://example.com/a.jpg", "sex": "保密",
+            "level_info": {"current_level": 5},
+            "vip": {"vipStatus": 1},
+        },
+        "reply_control": {"location": "IP属地：北京"},
+        "up_action": {"like": True, "reply": False},
+    }
+    r.update(extra)
+    return r
+
+
+DANMAKU_XML = (
+    b'<?xml version="1.0" encoding="UTF-8"?><i>'
+    b'<chatserver>chat.bilibili.com</chatserver>'
+    b'<d p="12.345,1,25,16777215,1700000000,0,abcd1234,111222333,0">hello &amp; hi</d>'
+    b'<d p="3.5,5,18,16711680,1700000001,0,deadbeef,444555666,0">\xe9\xa1\xb6\xe9\x83\xa8\xe5\xbc\xb9\xe5\xb9\x95</d>'
+    b"</i>"
+)
+
+
+class TestDanmaku(unittest.TestCase):
+    def test_parse_xml(self):
+        items = parse_danmaku_xml(DANMAKU_XML)
+        self.assertEqual(len(items), 2)
+        d = items[0]
+        self.assertEqual(d["dmid"], "111222333")
+        self.assertEqual(d["progress"], 12345)
+        self.assertEqual(d["mode"], 1)
+        self.assertEqual(d["fontsize"], 25)
+        self.assertEqual(d["color"], 16777215)
+        self.assertEqual(d["mid_hash"], "abcd1234")
+        self.assertEqual(d["content"], "hello & hi")
+        d2 = items[1]
+        self.assertEqual(d2["progress"], 3500)
+        self.assertEqual(d2["mode"], 5)
+        self.assertEqual(d2["color"], 16711680)
+        self.assertEqual(d2["content"], "顶部弹幕")
+
+    def test_parse_xml_bad_input(self):
+        self.assertEqual(parse_danmaku_xml(b"not xml at all"), [])
+
+
+class TestNormComment(unittest.TestCase):
+    def test_top_comment(self):
+        c = norm_comment(make_reply(1001, rcount=3, msg="顶楼"), is_top=True, rank_hot=5, pinned=True)
+        self.assertEqual(c["rpid"], "1001")
+        self.assertEqual(c["mid"], "1001")
+        self.assertEqual(c["root"], "0")
+        self.assertEqual(c["message"], "顶楼")
+        self.assertEqual(c["location"], "北京")
+        self.assertEqual(c["up_liked"], 1)
+        self.assertEqual(c["up_replied"], 0)
+        self.assertEqual(c["pinned"], 1)
+        self.assertEqual(c["is_top"], 1)
+        self.assertEqual(c["rank_hot"], 5)
+        self.assertEqual(c["uname"], "测试用户")
+        self.assertEqual(c["level"], 5)
+        self.assertEqual(c["vip_status"], 1)
+
+    def test_sub_comment(self):
+        sub = make_reply(2002, root=1001, parent=1001, msg="楼中楼")
+        c = norm_comment(sub, is_top=False, root_override="1001")
+        self.assertEqual(c["root"], "1001")
+        self.assertEqual(c["parent"], "1001")
+        self.assertEqual(c["is_top"], 0)
+        self.assertEqual(c["pinned"], 0)
+
+    def test_msg_without_ip_prefix(self):
+        r = make_reply(3003)
+        r["reply_control"] = {"location": "北京"}
+        c = norm_comment(r, is_top=True)
+        self.assertEqual(c["location"], "北京")
+
+
+class TestPipeline(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="bilivault_test_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.bvid = "BV1TEST00001"
+        self.data_dir = os.path.join(self.tmp, "data", self.bvid)
+
+    def _run_cli(self, *argv):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            cli.main(["--root", self.tmp, *argv])
+        return buf.getvalue()
+
+    def _make_export_json(self):
+        top1 = make_reply(100, rcount=2, msg="顶楼带楼中楼",
+                          replies=[make_reply(101, root=100, parent=100, msg="预览回复")])
+        top2 = make_reply(200, mid=1002, uname="用户乙", msg="第二条", rcount=0)
+        exported = {
+            "generator": "BiliVault browser-crawl.js test",
+            "bvid": self.bvid,
+            "aid": 123456,
+            "all_count": 4,
+            "tops": [
+                {"pinned": True, "rank_hot": -2, "r": top1},
+                {"pinned": False, "rank_hot": 1, "r": top2},
+            ],
+            "subs": {
+                "100": [
+                    make_reply(101, root=100, parent=100, msg="预览回复"),
+                    make_reply(102, mid=1003, uname="用户丙", root=100, parent=101, msg="补齐的回复"),
+                ]
+            },
+        }
+        path = os.path.join(self.tmp, f"bilivault-{self.bvid}-comments.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(exported, f, ensure_ascii=False)
+        return path
+
+    def _seed_store(self):
+        store = Store(os.path.join(self.tmp, "archive.db"))
+        view = {
+            "bvid": self.bvid, "aid": 123456, "cid": 999, "title": "测试视频标题",
+            "desc": "这是一个测试视频的简介", "pic": "", "pubdate": 1700000000, "duration": 75,
+            "tname": "测试分区",
+            "owner": {"mid": 9, "name": "UP主", "face": "", "sign": ""},
+            "stat": {"view": 100, "danmaku": 2, "reply": 4, "like": 5, "coin": 1, "favorite": 2, "share": 0},
+            "pages": [{"cid": 999, "page": 1, "part": "P1", "duration": 75}],
+        }
+        store.save_video(view)
+        store.set_tags(self.bvid, ["测试", "单元测试"])
+
+        rows = []
+        with open(os.path.join(self.data_dir, "comments_raw.jsonl"), "r", encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    rows.append(json.loads(line))
+        comments = []
+        for ent in rows:
+            nt = norm_comment(ent["r"], is_top=True, rank_hot=ent.get("rank_hot"), pinned=bool(ent.get("pinned")))
+            comments.append(nt)
+            cache = os.path.join(self.data_dir, "sub_cache", f"{nt['rpid']}.json")
+            if os.path.exists(cache):
+                with open(cache, "r", encoding="utf-8") as sf:
+                    for sr in json.load(sf):
+                        comments.append(norm_comment(sr, is_top=False, root_override=nt["rpid"]))
+        users = {}
+        for c in comments:
+            if c["mid"]:
+                users[c["mid"]] = {"mid": c["mid"], "uname": c["uname"], "avatar": c["avatar"],
+                                   "level": c["level"], "sex": c["sex"], "vip_status": c["vip_status"]}
+        store.save_users(list(users.values()))
+        new_c, seen = store.save_comments(self.bvid, comments)
+        gone_c = store.finalize_comments(self.bvid, seen)
+        new_d, seen_d = store.save_danmaku(self.bvid, 999, parse_danmaku_xml(DANMAKU_XML))
+        gone_d = store.finalize_danmaku(self.bvid, seen_d)
+        store.add_run(self.bvid, "2026-01-01T00:00:00+0800", "2026-01-01T00:00:05+0800",
+                      new_c, gone_c, new_d, gone_d, note="test")
+        return store, new_c, gone_c, new_d, gone_d
+
+    def test_import_browser_writes_raw_and_cache(self):
+        src = self._make_export_json()
+        out = self._run_cli("import-browser", src)
+        self.assertIn("已导入", out)
+        raw = os.path.join(self.data_dir, "comments_raw.jsonl")
+        self.assertTrue(os.path.exists(raw))
+        lines = [json.loads(l) for l in _read(raw).splitlines() if l.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0]["pinned"])
+        self.assertEqual(lines[0]["rank_hot"], -2)
+        state = _load_json(os.path.join(self.data_dir, "crawl_comments.json"))
+        self.assertEqual(state["source"], "browser")
+        self.assertTrue(state["done"])
+        self.assertEqual(state["got"], 2)
+        subs = _load_json(os.path.join(self.data_dir, "sub_cache", "100.json"))
+        self.assertEqual(len(subs), 2)
+
+    def test_import_browser_missing_file(self):
+        out = self._run_cli("import-browser", os.path.join(self.tmp, "nope.json"))
+        self.assertIn("找不到文件", out)
+
+    def test_store_counts_and_gone(self):
+        self._run_cli("import-browser", self._make_export_json())
+        store, new_c, gone_c, new_d, gone_d = self._seed_store()
+        self.assertEqual(new_c, 4)  # 2 主评论 + 2 楼中楼
+        self.assertEqual(gone_c, 0)
+        self.assertEqual(new_d, 2)
+        self.assertEqual(gone_d, 0)
+        cnt = store.counts_for(self.bvid)
+        self.assertEqual(cnt["comments_top"], 2)
+        self.assertEqual(cnt["comments_sub"], 2)
+        self.assertEqual(cnt["comments_all"], 4)
+        self.assertEqual(cnt["danmaku"], 2)
+        self.assertEqual(cnt["users"], 3)
+        # 第二轮：主评论 100 消失 → 应标记 gone，而不是删除
+        gone2 = store.finalize_comments(self.bvid, {"200"})
+        self.assertEqual(gone2, 3)
+        cnt2 = store.counts_for(self.bvid)
+        self.assertEqual(cnt2["comments_all"], 4)
+        self.assertEqual(cnt2["comments_gone"], 3)
+
+    def test_render_and_export(self):
+        self._run_cli("import-browser", self._make_export_json())
+        store, *_ = self._seed_store()
+        info = render.build_video(store, self.tmp, self.bvid)
+        self.assertIn("data.js", info)
+        render.build_library(store, self.tmp)
+
+        vdir = os.path.join(self.tmp, "viewer", "v", self.bvid)
+        self.assertTrue(os.path.exists(os.path.join(vdir, "index.html")))
+        data_js = _read(os.path.join(vdir, "data.js"))
+        self.assertTrue(data_js.startswith("window.__BILI_DATA__ = "))
+        payload = json.loads(data_js[len("window.__BILI_DATA__ = "):].rstrip().rstrip(";"))
+        self.assertEqual(payload["meta"]["title"], "测试视频标题")
+        self.assertEqual(len(payload["comments"]), 2)
+        self.assertEqual(payload["counts"]["comments_all"], 4)
+        self.assertEqual(len(payload["comments"][0]["replies"]), 2)
+        self.assertEqual(len(payload["danmaku"]), 2)
+        self.assertEqual(payload["meta"]["tags"], ["测试", "单元测试"])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "viewer", "index.html")))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "viewer", "assets", "style.css")))
+        lib_js = _read(os.path.join(self.tmp, "viewer", "library.js"))
+        self.assertIn(self.bvid, lib_js)
+
+        # list / export 子命令
+        listing = self._run_cli("list")
+        self.assertIn(self.bvid, listing)
+        out = self._run_cli("export", self.bvid, "--format", "json", "--out",
+                            os.path.join(self.tmp, "export", "t.json"))
+        self.assertIn("已导出", out)
+        exp = _load_json(os.path.join(self.tmp, "export", "t.json"))
+        self.assertEqual(exp["meta"]["bvid"], self.bvid)
+        self.assertEqual(len(exp["comments"]), 2)
+        md_out = self._run_cli("export", self.bvid, "--format", "md", "--out",
+                               os.path.join(self.tmp, "export", "t.md"), "--with-danmaku")
+        self.assertIn("已导出", md_out)
+        md = _read(os.path.join(self.tmp, "export", "t.md"))
+        self.assertIn("测试视频标题", md)
+        self.assertIn("顶楼带楼中楼", md)
+        self.assertIn("hello & hi", md)
+
+
+if __name__ == "__main__":
+    unittest.main()

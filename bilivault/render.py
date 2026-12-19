@@ -106,7 +106,8 @@ def build_video(store, root: str, bvid: str) -> str:
     emote_json = os.path.join(data_dir, "emotes.json")
     if os.path.exists(emote_json):
         try:
-            raw_emotes = json.load(open(emote_json, "r", encoding="utf-8"))
+            with open(emote_json, "r", encoding="utf-8") as ef:
+                raw_emotes = json.load(ef)
         except Exception:
             raw_emotes = {}
         for name, info in raw_emotes.items():
@@ -180,7 +181,8 @@ def build_video(store, root: str, bvid: str) -> str:
         f.write("window.__BILI_DATA__ = " + _clean_json_js(payload) + ";\n")
 
     # ---- index.html ----
-    tpl = open(os.path.join(ASSETS_DIR, "video.html"), "r", encoding="utf-8").read()
+    with open(os.path.join(ASSETS_DIR, "video.html"), "r", encoding="utf-8") as tf:
+        tpl = tf.read()
     html = tpl.replace("{{TITLE}}", _html_escape(v["title"] or bvid))
     with open(os.path.join(vdir, "index.html"), "w", encoding="utf-8") as f:
         f.write(html)
@@ -224,7 +226,8 @@ def build_library(store, root: str) -> str:
         })
     with open(os.path.join(viewer, "library.js"), "w", encoding="utf-8") as f:
         f.write("window.__LIBRARY__ = " + _clean_json_js(items) + ";\n")
-    tpl = open(os.path.join(ASSETS_DIR, "library.html"), "r", encoding="utf-8").read()
+    with open(os.path.join(ASSETS_DIR, "library.html"), "r", encoding="utf-8") as tf:
+        tpl = tf.read()
     with open(os.path.join(viewer, "index.html"), "w", encoding="utf-8") as f:
         f.write(tpl)
     return os.path.join(viewer, "index.html")

@@ -1,5 +1,11 @@
 # BiliVault · B 站视频「弹幕 + 评论区」离线存档
 
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/2523936931a-svg/bilivault)](https://github.com/2523936931a-svg/bilivault/releases)
+[![CI](https://github.com/2523936931a-svg/bilivault/actions/workflows/ci.yml/badge.svg)](https://github.com/2523936931a-svg/bilivault/actions/workflows/ci.yml)
+[![Demo](https://img.shields.io/badge/demo-bili.wcjjws7699.cv-ff6699)](http://bili.wcjjws7699.cv/)
+
 把哔哩哔哩的视频、弹幕、评论区（含楼中楼、发言者昵称/头像/等级/IP 属地/点赞）完整抓下来，
 在本地生成一个**高还原 B 站桌面视频页**的纯静态网页。原视频下架后，这个存档依然可以离线打开、正常浏览。
 
@@ -7,6 +13,7 @@
 - 生成纯静态 `viewer/` 目录，可直接双击 `index.html` 打开，也可整包丢到 GitHub Pages / Cloudflare Pages
 - 反复 `add` 同一个视频即为**增量同步**：新评论/弹幕入库，消失的评论/弹幕标记为「已消失（gone）」但**永不删除**
 - 视频本体用本机 `yt-dlp` 下载（可选 `--no-video`）
+- 被 412 风控截断时有现成的**浏览器抓取助手**兜底（见下文）
 
 ![离线视频页](docs/screenshot-video.png)
 
@@ -14,9 +21,21 @@
 
 > 在线演示（GitHub Pages）：<http://bili.wcjjws7699.cv/>
 
+## 目录
+
+- [一、快速开始](#一快速开始)
+- [二、查看器还原了哪些东西](#二查看器还原了哪些东西)
+- [三、遇到 412 风控怎么办](#三遇到-412-风控怎么办)
+- [四、目录结构](#四目录结构)
+- [五、数据说明与边界](#五数据说明与边界)
+- [六、开发与测试](#六开发与测试)
+- [七、部署到 GitHub Pages](#七部署到-github-pages)
+- [八、路线图](#八路线图)
+- [九、免责声明与许可](#九免责声明与许可)
+
 ## 一、快速开始
 
-环境：Python 3.10+（仅标准库，无需 pip 安装第三方包），可选 `yt-dlp` + `ffmpeg`（用于下载视频，需自行安装并在 PATH 中）。
+环境：Python 3.10+（开发用 3.13，仅标准库）；可选 `yt-dlp` + `ffmpeg`（用于下载视频，需自行安装并在 PATH 中）。
 
 ```bash
 git clone https://github.com/2523936931a-svg/bilivault.git
@@ -39,9 +58,25 @@ python -m bilivault sync [--limit N]              # 刷新所有存档的播放/
 python -m bilivault export <BV号> [--format md|json] [--top 100] [--with-danmaku]   # 导出 Markdown / JSON
 python -m bilivault serve --port 8000             # 本地起 http 服务预览 http://127.0.0.1:8000/
 python -m bilivault deploy                        # 把 viewer/ 同步到 _pages 并推送 gh-pages（上线）
+python -m bilivault import-browser <file.json>    # 导入浏览器抓取助手导出的评论 JSON（见第三节）
 ```
 
 打开 `viewer/index.html` 是存档库首页；`viewer/v/<BV号>/index.html` 是单个视频页。
+
+### 命令速查
+
+| 命令 | 作用 | 常用参数 |
+|---|---|---|
+| `add <BV号\|链接...>` | 抓取视频并生成离线查看器（可重复执行做增量同步） | `--no-video`、`--page N`、`--max-pages N`、`--interval 秒` |
+| `build [BV号]` | 用数据库重建查看器（不联网） | 省略 BV 号 = 重建全部 |
+| `list` | 列出所有存档与已存条数 | — |
+| `sync` | 刷新元数据、检测原视频下架（标 `notfound`） | `--limit N`、`--interval 秒` |
+| `export <BV号>` | 导出 Markdown / JSON | `--format md\|json`、`--top N`、`--with-danmaku`、`--out 路径` |
+| `import-browser <json>` | 导入浏览器抓取助手导出的评论 | `--bvid`（JSON 缺 bvid 时） |
+| `serve` | 本地 http 预览 | `--port N` |
+| `deploy` | 同步 `viewer/` → `_pages/` 并推送到 GitHub Pages | `--dir`、`--branch`、`--message`、`--no-push`、`--no-git` |
+
+全局参数：`--root <目录>` 指定项目根目录（默认当前目录）。
 
 ### 登录 Cookie（可选）
 
@@ -69,17 +104,56 @@ python -m bilivault deploy                        # 把 viewer/ 同步到 _pages
 
 **存档库首页（`viewer/index.html`）**：卡片网格列出所有视频；顶部汇总（存档数 / 已存弹幕 / 已存评论 / UP 主数）、实时搜索（标题 / UP 主 / BV 号 / 标签）、排序（采集时间 / 播放 / 评论 / 弹幕）、状态筛选（全部 / 正常 / 已下架）；顶部搜索框带 `?q=` 参数可直接跳转过滤。
 
-## 三、目录结构
+## 三、遇到 412 风控怎么办
+
+匿名高频请求评论接口时，B 站会依次触发：`HTTP 412` → 冷却 → 之后一段时间内返回「首页只有 2~3 条评论且 `is_end=true`」的截断假数据。
+
+**Python 端已做的防护**
+
+- `api.py` 遇到 412 会全局冷却（60s → 120s → …）后重试；`cli.py` 识别到「首页不足 10 条但 total 很大」的截断响应时直接报错退出，**不会**把截断数据当成完整快照去误标 `gone`。
+- 一级评论每抓完一页都会落盘到 `data/<bvid>/comments_raw.jsonl` 并更新 `data/<bvid>/crawl_comments.json`；中途失败后再次执行同一条 `add` 命令即可从断点继续。
+- 楼中楼每条主评论的结果缓存在 `data/<bvid>/sub_cache/<rpid>.json`，重跑不会重复请求。
+
+**兜底方案：浏览器抓取助手**（Python 直连持续被截断时用）
+
+1. 浏览器打开视频页 → `F12` 控制台 → 粘贴 [`tools/browser-crawl.js`](tools/browser-crawl.js) 全部代码回车；
+2. 脚本会用页面上下文自动翻完全部一级评论（热门 + 时间两轮去重）并补齐楼中楼，下载 `bilivault-<BV号>-comments.json`；
+3. 命令行执行：
+
+```bash
+bilivault import-browser ~/Downloads/bilivault-BV1xxxxxxxxx-comments.json
+bilivault add BV1xxxxxxxxx
+```
+
+`import-browser` 会把 JSON 落盘成 `comments_raw.jsonl` / `sub_cache/` / `crawl_comments.json`（`source=browser`），
+`add` 看到后直接跳过 Python 翻页，继续入库、下载头像与视频并生成查看器。
+
+详细步骤、导出 JSON 结构与 FAQ 见 [`docs/browser-crawl.md`](docs/browser-crawl.md)。
+
+手动格式（不用脚本时）：把 `data/<bvid>/crawl_comments.json` 写成
+`{"next_offset":"","page":0,"done":true,"all_count":0,"seen_offsets":[],"pinned_written":true,"source":"browser"}`
+并自行准备 `comments_raw.jsonl`（每行 `{"pinned":bool,"rank_hot":int,"r":<接口原始 reply 对象>}`），`add` 会直接使用这份 raw 数据继续后续流程。
+
+想从源头减少风控：在 `config/cookies.txt` 里写上自己浏览器已登录 B 站的 Cookie（至少 `SESSDATA`），或适当调大 `--interval`（如 1.5~2 秒）。
+
+## 四、目录结构
 
 ```
 bilivault/                 # Python 包（抓取/存储/渲染）
   api.py                   # B 站接口客户端：view、弹幕 protobuf、评论游标翻页、楼中楼
   store.py                 # SQLite：videos / users / comments / danmaku / sync_runs
   render.py                # 生成 viewer/ 静态站点
-  cli.py                   # 命令行入口（add / build / list / serve / deploy / sync / export）
+  cli.py                   # 命令行入口（add / build / list / serve / deploy / sync / export / import-browser）
   viewer_assets/           # 查看器模板（html/css/js）
+tools/
+  browser-crawl.js         # 浏览器端评论抓取助手（412 风控兜底）
+tests/
+  test_smoke.py            # 离线冒烟测试（unittest，不联网）
+docs/
+  browser-crawl.md         # 浏览器抓取助手使用说明
+  screenshot-*.png         # README 截图
 data/
-  <BV号>/                  # cover.jpg、up.jpg、video.mp4、emotes.json
+  <BV号>/                  # cover.jpg、up.jpg、video.mp4、emotes.json、comments_raw.jsonl、sub_cache/
   avatars/<mid>.webp       # 全局头像缓存（48px webp）
   emotes/                  # 表情图片缓存
 archive.db                 # SQLite 主库（评论永不删除，只标 gone）
@@ -87,34 +161,37 @@ viewer/                    # 生成的静态站点（可直接部署）
 config/cookies.txt         # 可选
 ```
 
-## 四、数据说明与边界
+## 五、数据说明与边界
 
 - **评论**：一级评论按「热门」游标全量翻页；楼中楼按 `rcount` 全量抓取（主评论里内嵌的预览不足时才请求 `reply/reply`）。每条评论保存：rpid、发送者 mid、昵称、头像、等级、性别、大会员状态、正文（含表情占位 `[表情名]`）、时间、点赞、回复数、IP 属地、UP 是否点赞/回复。
 - **弹幕**：`x/v2/dm/web/seg.so` protobuf 分段（每段 6 分钟）。保存：progress、mode、fontsize、color、ctime、正文、dmid、`mid_hash`。B 站弹幕接口**只返回发送者 UID 的 CRC32 哈希（8 位十六进制）**，不提供昵称——所以弹幕列表里的「发送者」只能显示这串哈希，无法还原成用户名。
 - **多 P 视频**：默认抓第一 P 的弹幕与视频（`view.cid`）；`add --page N` 可指定第 N P 的弹幕（视频另存为 `data/<bvid>/video_pN.mp4`，查看器只内嵌 `video.mp4`）。评论是视频维度的，不分 P。
 - **下架检测**：`python -m bilivault sync` 会刷新全部存档的元数据；若 `view` 接口返回不可访问（-404 / -403 等），自动把 `videos.status` 标为 `notfound` 并重建查看器，页面和存档库卡片会显示「已下架 · 本地快照」，已有数据不受影响。
+- **增量同步语义**：重复 `add` 时，新出现的评论/弹幕写入；旧快照里这轮没见到的标 `gone_at`（查看器里显示为「已消失」/「已不可见」）但不会删库。
 - **合规提醒**：评论区含其他用户的公开信息（昵称、头像、IP 属地），弹幕/视频有版权。自用离线备份没问题；**公开部署到公网前请自行评估**，且不要用于商业用途、不要提供视频下载。
 
-## 五、常见问题：412 风控与断点续抓
+## 六、开发与测试
 
-匿名高频请求评论接口时，B 站会依次触发：`HTTP 412` → 冷却 → 之后一段时间内返回「首页只有 2~3 条评论且 `is_end=true`」的截断假数据。
+```bash
+python -m unittest discover -s tests -v     # 离线冒烟测试（unittest，不联网）
+python -m bilivault --help                  # CLI 帮助
+```
 
-- 代码已内置防护：`api.py` 遇到 412 会全局冷却（60s → 120s → …）后重试；`cli.py` 识别到「首页不足 10 条但 total 很大」的截断响应时直接报错退出，**不会**把截断数据当成完整快照去误标 `gone`。
-- 一级评论每抓完一页都会落盘到 `data/<bvid>/comments_raw.jsonl` 并更新 `data/<bvid>/crawl_comments.json`；中途失败后再次执行同一条 `add` 命令即可从断点继续。
-- 楼中楼每条主评论的结果缓存在 `data/<bvid>/sub_cache/<rpid>.json`，重跑不会重复请求。
-- 如果 Python 端持续被截断，可以把 `data/<bvid>/crawl_comments.json` 写成 `{"next_offset":"","page":0,"done":true,"all_count":0,"seen_offsets":[],"pinned_written":true,"source":"browser"}` 并自行准备好 `comments_raw.jsonl`（每行 `{"pinned":bool,"rank_hot":int,"r":<接口原始 reply 对象>}`），`add` 会直接跳过翻页、使用这份 raw 数据继续后续流程。
-- 想彻底避免 412：在 `config/cookies.txt` 里写上自己浏览器已登录 B 站的 Cookie（至少 `SESSDATA`），或适当调大 `--interval`（如 1.5~2 秒）。
+- `tests/test_smoke.py` 用合成数据覆盖：弹幕 XML 解析、评论字段归一化、`import-browser` 落盘、
+  SQLite 存取与 `gone` 标记、`build_video` / `build_library` 渲染、`list` / `export`（md+json）。
+- 仓库自带 GitHub Actions CI（`.github/workflows/ci.yml`），在 Python 3.10 / 3.12 / 3.13 下跑编译检查 + 测试。
+- 改动抓取/渲染逻辑后建议再跑一次真实 `add BV... --no-video` 做手工回归。
 
-## 六、部署到 GitHub Pages（已部署）
+## 七、部署到 GitHub Pages
 
 当前仓库：<https://github.com/2523936931a-svg/bilivault>
 
 - `main` 分支：BiliVault 源代码（不含数据与站点）。
 - `gh-pages` 分支：`viewer/` 生成的静态站点（根目录带 `.nojekyll` 与 `CNAME`）。
 - 临时地址：<https://2523936931a-svg.github.io/bilivault/>
-- 自定义域名：<https://bili.wcjjws7699.cv/>（ola.cv DNS：`CNAME bili → 2523936931a-svg.github.io`）
+- 自定义域名：<http://bili.wcjjws7699.cv/>（ola.cv DNS：`CNAME bili → 2523936931a-svg.github.io`）
 
-更新站点只需一条命令（把新的 `viewer/` 同步进 `_pages/`，保留 `.git` / `CNAME` / `.nojekyll`，自动 `git add` / `commit` / `push origin gh-pages`）：
+更新站点只需两条命令（把新的 `viewer/` 同步进 `_pages/`，保留 `.git` / `CNAME` / `.nojekyll`，自动 `git add` / `commit` / `push origin gh-pages`）：
 
 ```powershell
 python -m bilivault build      # 1) 重建 viewer/
@@ -123,6 +200,15 @@ python -m bilivault deploy     # 2) 同步到 _pages 并推送上线（--no-push
 
 手动做法等价于：`robocopy viewer _pages /MIR /XD .git /XF CNAME .nojekyll` 后在 `_pages/` 里 `git add -A && git commit -m deploy && git push origin gh-pages`。
 
-## 七、许可证
+## 八、路线图
 
-[MIT License](LICENSE)。仅用于个人学习与离线备份，请遵守 B 站用户协议并尊重原作者版权；公开部署前请自行评估评论区个人信息与视频版权风险。
+- [ ] 抓取侧：`--part all` 一次抓多 P 的弹幕与视频
+- [ ] 查看器：深色模式、评论区按时间范围过滤、弹幕按关键词定位到进度
+- [ ] 数据：`import-browser` 支持 zip 打包的多文件导入；楼中楼增量同步
+- [ ] 发布：PyPI 自动发布工作流
+- [ ] 文档：英文 README
+
+## 九、免责声明与许可
+
+[MIT License](LICENSE)。仅用于个人学习与离线备份，请遵守 B 站用户协议并尊重原作者版权；
+公开部署前请自行评估评论区个人信息与视频版权风险，请勿用于商业用途或提供视频下载。

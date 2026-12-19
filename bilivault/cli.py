@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from . import render
+from . import __version__, render
 from .api import BiliClient, BiliError, UA, norm_comment
 from .store import Store
 
@@ -118,8 +118,10 @@ def _download_video(root: str, bvid: str, page: int = 1) -> bool:
     for fn in os.listdir(data_dir):
         if fn.startswith("video.") and fn != "video.mp4" and fn.rsplit(".", 1)[-1] in ("mp4", "mkv", "flv", "webm"):
             try:
-                if os.path.getsize(os.path.join(data_dir, fn)) > os.path.getsize(out_mp4 if os.path.exists(out_mp4) else ""):
-                    os.replace(os.path.join(data_dir, fn), out_mp4)
+                cand = os.path.join(data_dir, fn)
+                cur_size = os.path.getsize(out_mp4) if os.path.exists(out_mp4) else -1
+                if os.path.getsize(cand) > cur_size:
+                    os.replace(cand, out_mp4)
             except Exception:
                 pass
     if os.path.exists(out_mp4):
@@ -689,15 +691,19 @@ def cmd_export(args):
                 badges.append("置顶")
             L.append(f"### {i}. {cm.get('name') or '匿名用户'}（{' · '.join(badges)}）")
             L.append("")
-            loc = (" · IP属地：" + cm["loc"]) if cm.get("loc") else ""
+            cm_loc = cm.get("location") or cm.get("loc") or ""
+            loc = (" · IP属地：" + cm_loc) if cm_loc else ""
             L.append(f"_{_fmt_ts(cm.get('ctime'))}{loc}_")
             L.append("")
-            for line in (str(cm.get("msg") or "").splitlines() or [""]):
+            cm_msg = cm.get("message") if cm.get("message") is not None else cm.get("msg")
+            for line in (str(cm_msg or "").splitlines() or [""]):
                 L.append("> " + line)
             L.append("")
             for r in (cm.get("replies") or []):
-                rloc = (" · IP属地：" + r["loc"]) if r.get("loc") else ""
-                L.append(f"- **{r.get('name') or '匿名用户'}**（赞 {r.get('like') or 0} · {_fmt_ts(r.get('ctime'))}{rloc}）：{str(r.get('msg') or '').replace(chr(10), ' ')}")
+                r_loc = r.get("location") or r.get("loc") or ""
+                rloc = (" · IP属地：" + r_loc) if r_loc else ""
+                r_msg = r.get("message") if r.get("message") is not None else r.get("msg")
+                L.append(f"- **{r.get('name') or '匿名用户'}**（赞 {r.get('like') or 0} · {_fmt_ts(r.get('ctime'))}{rloc}）：{str(r_msg or '').replace(chr(10), ' ')}")
             if cm.get("replies"):
                 L.append("")
         if args.with_danmaku:
@@ -717,9 +723,69 @@ def cmd_export(args):
     log(f"已导出：{out}（{len(text):,} 字符）")
 
 
+def cmd_import_browser(args):
+    """导入 tools/browser-crawl.js 在浏览器里导出的评论 JSON，落盘成 add 可直接复用的 raw / sub_cache。"""
+    root = os.path.abspath(args.root)
+    src = os.path.abspath(args.file)
+    if not os.path.exists(src):
+        log(f"找不到文件：{src}")
+        return
+    try:
+        with open(src, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as e:
+        log(f"读取失败（不是合法 JSON？）：{e}")
+        return
+    bvid = str(data.get("bvid") or args.bvid or "").strip()
+    if not bvid:
+        log("JSON 里没有 bvid，请用 --bvid 指定")
+        return
+    tops = data.get("tops") or []
+    subs = data.get("subs") or {}
+    if not tops:
+        log("JSON 里没有 tops（一级评论），无法导入")
+        return
+    data_dir = os.path.join(root, "data", bvid)
+    sub_dir = os.path.join(data_dir, "sub_cache")
+    os.makedirs(sub_dir, exist_ok=True)
+    jsonl_file = os.path.join(data_dir, "comments_raw.jsonl")
+    got = 0
+    with open(jsonl_file, "w", encoding="utf-8") as fh:
+        for ent in tops:
+            if not isinstance(ent, dict):
+                continue
+            raw = ent.get("r") if isinstance(ent.get("r"), dict) else ent
+            if not isinstance(raw, dict) or not (raw.get("rpid") or raw.get("rpid_str")):
+                continue
+            fh.write(json.dumps({"pinned": bool(ent.get("pinned")),
+                                 "rank_hot": ent.get("rank_hot"),
+                                 "r": raw}, ensure_ascii=False) + "\n")
+            got += 1
+    sub_n = 0
+    sub_total = 0
+    for root_rpid, replies in (subs or {}).items():
+        if not isinstance(replies, list):
+            continue
+        with open(os.path.join(sub_dir, f"{root_rpid}.json"), "w", encoding="utf-8") as f:
+            json.dump(replies, f, ensure_ascii=False)
+        sub_n += 1
+        sub_total += len(replies)
+    state = {
+        "next_offset": "", "page": max(1, (got + 19) // 20), "done": True,
+        "all_count": int(data.get("all_count") or 0), "seen_offsets": [],
+        "pinned_written": True, "source": "browser", "got": got,
+    }
+    with open(os.path.join(data_dir, "crawl_comments.json"), "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False)
+    log(f"[{bvid}] 已导入浏览器抓取结果：一级评论 {got} 条，楼中楼 {sub_n} 组 / {sub_total} 条")
+    log(f"  数据目录：{data_dir}")
+    log(f"  下一步：  python -m bilivault add {bvid}")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="bilivault", description="BiliVault — B 站视频弹幕与评论区离线存档")
     p.add_argument("--root", default=".", help="项目根目录（默认当前目录）")
+    p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     p_add = sub.add_parser("add", help="抓取视频并生成离线查看器（可一次给多个）")
@@ -761,6 +827,11 @@ def main(argv=None):
     p_e.add_argument("--with-danmaku", action="store_true", help="Markdown 里附带弹幕列表")
     p_e.add_argument("--out", default="", help="输出文件路径（默认 export/<bvid>.md|json）")
     p_e.set_defaults(func=cmd_export)
+
+    p_ib = sub.add_parser("import-browser", help="导入 tools/browser-crawl.js 导出的评论 JSON，供 add 直接复用")
+    p_ib.add_argument("file", help="浏览器导出的 bilivault-<BV号>-comments.json")
+    p_ib.add_argument("--bvid", default="", help="JSON 里缺 bvid 时手动指定")
+    p_ib.set_defaults(func=cmd_import_browser)
 
     args = p.parse_args(argv)
     try:
