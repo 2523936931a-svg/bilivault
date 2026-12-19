@@ -8,9 +8,23 @@
 - 反复 `add` 同一个视频即为**增量同步**：新评论/弹幕入库，消失的评论/弹幕标记为「已消失（gone）」但**永不删除**
 - 视频本体用本机 `yt-dlp` 下载（可选 `--no-video`）
 
+![离线视频页](docs/screenshot-video.png)
+
+![存档库首页](docs/screenshot-library.png)
+
+> 在线演示（GitHub Pages）：<http://bili.wcjjws7699.cv/>
+
 ## 一、快速开始
 
-环境：Python 3.10+（开发用 3.13），可选 `yt-dlp` + `ffmpeg`（用于下载视频）。
+环境：Python 3.10+（仅标准库，无需 pip 安装第三方包），可选 `yt-dlp` + `ffmpeg`（用于下载视频，需自行安装并在 PATH 中）。
+
+```bash
+git clone https://github.com/2523936931a-svg/bilivault.git
+cd bilivault
+pip install -e .        # 可选：安装后可直接使用 `bilivault` 命令（等价于 python -m bilivault）
+```
+
+不安装也行，在项目根目录直接 `python -m bilivault ...` 即可。
 
 ```powershell
 # 在项目根目录执行
@@ -108,3 +122,7 @@ python -m bilivault deploy     # 2) 同步到 _pages 并推送上线（--no-push
 ```
 
 手动做法等价于：`robocopy viewer _pages /MIR /XD .git /XF CNAME .nojekyll` 后在 `_pages/` 里 `git add -A && git commit -m deploy && git push origin gh-pages`。
+
+## 七、许可证
+
+[MIT License](LICENSE)。仅用于个人学习与离线备份，请遵守 B 站用户协议并尊重原作者版权；公开部署前请自行评估评论区个人信息与视频版权风险。

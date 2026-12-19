@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bilivault"
+version = "1.0.0"
+description = "BiliVault — 把 B 站视频的弹幕与评论区搬回本地，重建成可离线浏览的 B 站风格静态网页"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "BiliVault contributors" }]
+keywords = ["bilibili", "archive", "danmaku", "comments", "offline", "static-site"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Utilities",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# 视频本体下载依赖外部程序 yt-dlp 与 ffmpeg（不通过 pip 安装，请自行安装并加入 PATH）
+
+[project.scripts]
+bilivault = "bilivault.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/2523936931a-svg/bilivault"
+Repository = "https://github.com/2523936931a-svg/bilivault"
+
+[tool.setuptools]
+packages = ["bilivault"]
+
+[tool.setuptools.package-data]
+bilivault = ["viewer_assets/*"]
