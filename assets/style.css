@@ -229,6 +229,83 @@ img{display:block}
 .lib-up{font-size:12.5px;color:var(--text3)}
 .lib-stats{display:flex;gap:14px;font-size:12px;color:var(--text3);margin-top:auto}
 .lib-foot{border-top:1px solid var(--line-soft);padding:10px 14px;font-size:12px;color:var(--text3);display:flex;justify-content:space-between}
+.lib-summary{display:flex;flex-wrap:wrap;gap:18px;font-size:13px;color:var(--text2);margin:0 0 14px}
+.lib-summary b{color:var(--pink)}
+.lib-tools{display:flex;gap:12px;align-items:center;margin:0 0 20px;flex-wrap:wrap}
+.lib-search{flex:1;min-width:200px;max-width:440px}
+.lib-search input{width:100%;height:36px;border:1px solid var(--line);border-radius:8px;padding:0 12px;font-size:13.5px;outline:0;background:#fff}
+.lib-search input:focus{border-color:var(--blue)}
+.lib-tools select{height:36px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font-size:13px;color:var(--text2);background:#fff;outline:0}
+.lib-filter{display:flex;gap:6px;margin-left:auto}
+.lib-filter button{height:30px;border:1px solid var(--line);border-radius:15px;background:#fff;font-size:12.5px;color:var(--text2);padding:0 12px}
+.lib-filter button.active{background:#fff4f7;border-color:#ffd6e2;color:var(--pink)}
+.lib-archive{font-size:12px;color:var(--text2);background:var(--bg-box);border-radius:5px;padding:4px 8px;display:flex;justify-content:space-between}
+.lib-archive b{color:var(--text1);font-weight:600}
+.lib-tags{display:flex;gap:5px;flex-wrap:wrap}
+.lib-tags span{font-size:11px;color:var(--text3);background:var(--bg-gray);border-radius:4px;padding:1px 6px}
+
+/* ---------- 播放器增强：高能进度条 / 时间气泡 / 续播提示 / 截图等 ---------- */
+[hidden]{display:none!important}
+.ctrl-btn.active{color:var(--blue)}
+.heat-bar{position:absolute;left:0;bottom:calc(50% + 4px);pointer-events:none;opacity:.9}
+.seek-tip{position:absolute;bottom:100%;margin-bottom:4px;transform:translateX(-50%);background:rgba(0,0,0,.78);color:#fff;font-size:11px;padding:1px 6px;border-radius:4px;display:none;pointer-events:none;white-space:nowrap;z-index:2}
+.seek-tip.show{display:block}
+.resume-tip{position:absolute;left:50%;bottom:76px;transform:translateX(-50%);z-index:6;background:rgba(24,25,28,.88);color:#fff;border-radius:8px;padding:9px 12px;display:flex;align-items:center;gap:10px;font-size:13px;white-space:nowrap;max-width:94%}
+.resume-tip button{border:0;border-radius:5px;padding:5px 10px;font-size:12px;background:var(--blue);color:#fff}
+.resume-tip button#resumeReset{background:rgba(255,255,255,.16)}
+.player-toast{position:absolute;left:50%;top:16px;transform:translateX(-50%);z-index:8;background:rgba(24,25,28,.82);color:#fff;font-size:12.5px;padding:5px 13px;border-radius:14px;pointer-events:none;max-width:90%;text-align:center}
+.dm-settings{width:292px}
+.dm-sep{height:1px;background:rgba(255,255,255,.12);margin:8px 0}
+.dm-settings .row.checks{gap:4px 12px;flex-wrap:wrap}
+.dm-settings .chk{display:inline-flex;align-items:center;gap:4px;color:rgba(255,255,255,.85);cursor:pointer;width:auto}
+.dm-settings .chk input{accent-color:var(--pink);margin:0}
+.dm-settings input.txt{flex:1;min-width:0;height:26px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;border-radius:5px;padding:0 8px;font-size:12px;outline:0}
+.dm-settings input.txt:focus{border-color:var(--blue)}
+.dm-kbd-tip{color:rgba(255,255,255,.45);font-size:11px;line-height:16px;margin-top:7px}
+
+/* ---------- 弹幕列表搜索 ---------- */
+.dm-search{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid var(--line-soft)}
+.dm-search input{flex:1;min-width:0;height:28px;border:1px solid var(--line);border-radius:6px;padding:0 8px;font-size:12px;outline:0}
+.dm-search input:focus{border-color:var(--blue)}
+.dm-stat{font-size:11.5px;color:var(--text3);white-space:nowrap}
+
+/* ---------- 评论区增强 ---------- */
+.up-only{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--text3);cursor:pointer;white-space:nowrap}
+.up-only input{accent-color:var(--pink);margin:0}
+.up-only:hover{color:var(--blue)}
+.c-reply-head .r-to{color:var(--text3);font-size:13px}
+.c-reply-head .at-name{color:var(--blue)}
+.gone-tag{background:#f1f2f3;color:#9499a0;font-size:11px;border-radius:3px;padding:0 5px;line-height:16px}
+.c-content mark,.r-text mark{background:#fff3b0;color:inherit;padding:0 1px;border-radius:2px}
+.c-avatar[data-uid],.uname[data-uid],.r-name[data-uid]{cursor:pointer}
+.side-actions{display:flex;gap:8px;margin-top:10px}
+.side-actions button{flex:1;height:28px;border:1px solid var(--line);background:#fff;border-radius:6px;font-size:12px;color:var(--text2)}
+.side-actions button:hover{color:var(--blue);border-color:var(--blue)}
+.ai-runs{margin:1px 0}
+.ai-run{display:block;font-size:12px;color:var(--text3);line-height:18px}
+
+/* ---------- 用户名片弹窗 ---------- */
+.user-modal{position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.45);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+.um-card{background:#fff;border-radius:10px;padding:18px 20px;width:min(360px,92vw);box-shadow:0 10px 40px rgba(0,0,0,.25);color:var(--text1)}
+.um-head{display:flex;gap:12px;align-items:center;margin-bottom:10px}
+.um-avatar{width:52px;height:52px;border-radius:50%;object-fit:cover;background:#eee;flex:none}
+.um-name{font-size:15px;font-weight:600;color:var(--pink);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.um-uid{font-size:12px;color:var(--text3);margin-top:2px}
+.um-row{font-size:13px;color:var(--text2);line-height:24px}
+.um-row b{color:var(--text1)}
+.um-up{color:var(--pink)}
+.um-empty{font-size:13px;color:var(--text3);text-align:center;padding:12px 0}
+.um-close{border:0;border-radius:8px;background:#fff;color:var(--text2);font-size:13px;padding:6px 26px;box-shadow:0 2px 10px rgba(0,0,0,.18)}
+.um-close:hover{color:var(--blue)}
+
+/* ---------- 回到顶部 ---------- */
+.back-top{position:fixed;right:26px;bottom:40px;z-index:80;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--text2);box-shadow:0 4px 14px rgba(0,0,0,.12);display:flex;align-items:center;justify-content:center;font-size:20px}
+.back-top:hover{color:var(--blue);border-color:var(--blue)}
+
+/* ---------- 宽屏模式 ---------- */
+body.theater .main{display:block;max-width:none;padding:0 16px}
+body.theater .col-left{max-width:1280px;margin:0 auto}
+body.theater .col-right{display:none}
 
 /* ---------- 响应式 ---------- */
 @media (max-width:1120px){
