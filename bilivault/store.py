@@ -151,6 +151,18 @@ class Store:
     def get_video(self, bvid: str):
         return self.db.execute("SELECT * FROM videos WHERE bvid=?", (bvid,)).fetchone()
 
+    def counts_for(self, bvid: str) -> dict:
+        """某个存档在本地实际保存了多少弹幕 / 评论。"""
+        one = lambda sql: int(self.db.execute(sql, (bvid,)).fetchone()[0] or 0)
+        top = one("SELECT COUNT(*) FROM comments WHERE bvid=? AND is_top=1")
+        sub = one("SELECT COUNT(*) FROM comments WHERE bvid=? AND is_top=0")
+        dm = one("SELECT COUNT(*) FROM danmaku WHERE bvid=?")
+        dm_gone = one("SELECT COUNT(*) FROM danmaku WHERE bvid=? AND gone_at IS NOT NULL")
+        c_gone = one("SELECT COUNT(*) FROM comments WHERE bvid=? AND gone_at IS NOT NULL")
+        users = one("SELECT COUNT(DISTINCT mid) FROM comments WHERE bvid=? AND mid<>''")
+        return {"comments_top": top, "comments_sub": sub, "comments_all": top + sub,
+                "comments_gone": c_gone, "danmaku": dm, "danmaku_gone": dm_gone, "users": users}
+
     # ---------- 用户 ----------
     def save_users(self, users: list[dict]):
         ts = now_iso()
@@ -301,5 +313,5 @@ class Store:
             "vip": u.get("vip_status") or 0,
             "ctime": r["ctime"], "like": r["like_count"], "rcount": r["rcount"],
             "location": r["ip_location"] or "", "up_liked": r["up_liked"], "up_replied": r["up_replied"],
-            "pinned": r["pinned"], "message": r["message"], "gone": r["gone_at"],
+            "pinned": r["pinned"], "parent": r["parent"] or "0", "message": r["message"], "gone": r["gone_at"],
         }

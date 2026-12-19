@@ -125,7 +125,8 @@ def build_video(store, root: str, bvid: str) -> str:
             "rpid": c["rpid"], "mid": c["mid"], "name": c["name"] or "匿名用户", "avatar": av,
             "level": c["level"], "vip": 1 if c["vip"] else 0, "ctime": c["ctime"], "like": c["like"],
             "rcount": c["rcount"], "loc": c["location"] or "", "upLiked": c["up_liked"],
-            "upReplied": c["up_replied"], "msg": c["message"], "gone": bool(c["gone"]),
+            "upReplied": c["up_replied"], "parent": c.get("parent") or "0",
+            "msg": c["message"], "gone": bool(c["gone"]),
         }
 
     comments_out = []
@@ -202,12 +203,24 @@ def build_library(store, root: str) -> str:
             stat = json.loads(r["stat_json"] or "{}")
         except Exception:
             stat = {}
+        try:
+            cnt = store.counts_for(r["bvid"])
+        except Exception:
+            cnt = {}
+        try:
+            tags = json.loads(r["tags_json"] or "[]")
+        except Exception:
+            tags = []
         items.append({
             "bvid": r["bvid"], "title": r["title"], "owner": r["owner_name"] or "",
             "cover": "cover.jpg", "status": r["status"] or "normal",
             "archived_at": _archived_text(r["first_seen"]),
+            "updated_at": _archived_text(r["last_seen"]),
             "duration_text": _fmt_duration(r["duration"]),
             "view": stat.get("view", 0), "danmaku": stat.get("danmaku", 0), "reply": stat.get("reply", 0),
+            "dm_saved": cnt.get("danmaku", 0), "c_saved": cnt.get("comments_all", 0),
+            "c_top": cnt.get("comments_top", 0), "users": cnt.get("users", 0),
+            "pubdate": r["pubdate"] or 0, "tags": tags,
         })
     with open(os.path.join(viewer, "library.js"), "w", encoding="utf-8") as f:
         f.write("window.__LIBRARY__ = " + _clean_json_js(items) + ";\n")

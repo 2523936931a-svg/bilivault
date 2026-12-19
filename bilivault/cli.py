@@ -85,10 +85,10 @@ def _fetch_tags(client: BiliClient, bvid: str) -> list[str]:
         return []
 
 
-def _download_video(root: str, bvid: str) -> bool:
+def _download_video(root: str, bvid: str, page: int = 1) -> bool:
     data_dir = os.path.join(root, "data", bvid)
     os.makedirs(data_dir, exist_ok=True)
-    out_mp4 = os.path.join(data_dir, "video.mp4")
+    out_mp4 = os.path.join(data_dir, "video.mp4" if page <= 1 else f"video_p{page}.mp4")
     if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 10000:
         log(f"  视频已存在，跳过下载（{os.path.getsize(out_mp4) / 1048576:.1f} MB）")
         return True
@@ -96,13 +96,14 @@ def _download_video(root: str, bvid: str) -> bool:
     if not yt:
         log("  ! 没有找到 yt-dlp，跳过视频下载（稍后可重新 add 或手动放入 data/<bvid>/video.mp4）")
         return False
+    url = f"https://www.bilibili.com/video/{bvid}" + (f"?p={page}" if page > 1 else "")
     cmd = [
         yt, "--no-warnings", "--no-playlist", "--newline",
         "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]",
         "--merge-output-format", "mp4",
         "--remux-video", "mp4",
-        "-o", os.path.join(data_dir, "video.%(ext)s"),
-        f"https://www.bilibili.com/video/{bvid}",
+        "-o", os.path.join(data_dir, f"video{'' if page <= 1 else '_p' + str(page)}.%(ext)s"),
+        url,
     ]
     log("  yt-dlp 下载视频中（≤1080P）…")
     try:
@@ -217,14 +218,34 @@ def _crawl_comment_pages(client: BiliClient, aid: int, bvid: str, data_dir: str,
 def cmd_add(args):
     root = os.path.abspath(args.root)
     store = Store(os.path.join(root, "archive.db"))
+    targets = args.target if isinstance(args.target, (list, tuple)) else [args.target]
+    ok = 0
+    for t in targets:
+        try:
+            _add_one(args, root, store, t)
+            ok += 1
+        except BiliError as e:
+            log(f"[{t}] 接口错误：{e}")
+        except Exception as e:
+            log(f"[{t}] 失败：{e}")
+    if len(targets) > 1:
+        log(f"全部完成：{ok}/{len(targets)} 个成功")
+
+
+def _add_one(args, root, store, target):
     client = BiliClient(cookie=load_cookie(root), min_interval=args.interval)
-    parsed = BiliClient.parse_input(args.target)
+    parsed = BiliClient.parse_input(target)
     started = now_iso()
     view = client.view(bvid=parsed.get("bvid"), aid=parsed.get("aid"))
     bvid, aid = view["bvid"], view["aid"]
     pages = view.get("pages") or []
     cid = view.get("cid") or (pages[0]["cid"] if pages else 0)
     duration = view.get("duration") or 0
+    page_no = max(1, int(getattr(args, "page", 1) or 1))
+    if page_no > 1 and len(pages) >= page_no:
+        cid = pages[page_no - 1].get("cid") or cid
+        duration = pages[page_no - 1].get("duration") or duration
+        log(f"  多 P 视频：弹幕 / 视频按第 {page_no} P（cid {cid}）抓取")
     data_dir = os.path.join(root, "data", bvid)
     os.makedirs(data_dir, exist_ok=True)
 
@@ -394,7 +415,7 @@ def cmd_add(args):
     log(f"  表情：{len(emote_map)} 个")
 
     if not args.no_video:
-        _download_video(root, bvid)
+        _download_video(root, bvid, page_no)
     else:
         log("  已跳过视频下载（--no-video）")
 
@@ -427,7 +448,10 @@ def cmd_list(args):
         return
     for r in rows:
         stat = json.loads(r["stat_json"] or "{}")
-        log(f"{r['bvid']}  {r['status'] or 'normal':8s}  {(r['title'] or '')[:40]:40s}  播放 {stat.get('view', 0)} · 弹幕 {stat.get('danmaku', 0)} · 评论 {stat.get('reply', 0)}  [{r['first_seen']}]")
+        cnt = store.counts_for(r["bvid"])
+        log(f"{r['bvid']}  {r['status'] or 'normal':8s}  {(r['title'] or '')[:40]:40s}  "
+            f"播放 {stat.get('view', 0)} · 弹幕 {stat.get('danmaku', 0)} · 评论 {stat.get('reply', 0)}  "
+            f"| 已存 弹幕 {cnt['danmaku']} / 评论 {cnt['comments_all']}  [{r['first_seen']}]")
 
 
 def cmd_serve(args):
@@ -446,14 +470,262 @@ def cmd_serve(args):
             pass
 
 
+def find_git():
+    g = shutil.which("git")
+    if g:
+        return g
+    for p in (r"C:\Program Files\Git\cmd\git.exe", r"C:\Program Files\Git\bin\git.exe",
+              r"E:\Openclaw\Git\cmd\git.exe", r"E:\Openclaw\Git\bin\git.exe",
+              "/usr/bin/git", "/usr/local/bin/git"):
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def _sync_tree(src: str, dst: str, keep: set) -> tuple[int, int]:
+    """把 src 目录树同步到 dst：复制新增/变化的文件，清理 dst 里多余的文件。
+
+    keep 中的顶层名字（如 CNAME / .nojekyll）与 .git 目录会保留。
+    """
+    os.makedirs(dst, exist_ok=True)
+    src_set = set()
+    copied = 0
+    for dirpath, dirnames, filenames in os.walk(src):
+        rel = os.path.relpath(dirpath, src)
+        rel = "" if rel == "." else rel
+        for d in dirnames:
+            os.makedirs(os.path.join(dst, rel, d), exist_ok=True)
+        for fn in filenames:
+            s = os.path.join(dirpath, fn)
+            relf = os.path.normpath(os.path.join(rel, fn))
+            src_set.add(relf)
+            dpath = os.path.join(dst, relf)
+            try:
+                same = (os.path.exists(dpath) and os.path.getsize(dpath) == os.path.getsize(s)
+                        and int(os.path.getmtime(dpath)) == int(os.path.getmtime(s)))
+            except OSError:
+                same = False
+            if not same:
+                os.makedirs(os.path.dirname(dpath), exist_ok=True)
+                shutil.copy2(s, dpath)
+                copied += 1
+    removed = 0
+    for dirpath, dirnames, filenames in os.walk(dst):
+        rel = os.path.relpath(dirpath, dst)
+        rel = "" if rel == "." else rel
+        if rel == "":
+            dirnames[:] = [d for d in dirnames if d != ".git" and d not in keep]
+        for fn in filenames:
+            if rel == "" and fn in keep:
+                continue
+            relf = os.path.normpath(os.path.join(rel, fn))
+            if relf not in src_set:
+                try:
+                    os.remove(os.path.join(dirpath, fn))
+                    removed += 1
+                except OSError:
+                    pass
+    return copied, removed
+
+
+def cmd_deploy(args):
+    root = os.path.abspath(args.root)
+    viewer = os.path.join(root, "viewer")
+    if not os.path.exists(os.path.join(viewer, "index.html")):
+        log("viewer/ 尚未生成，请先运行 build")
+        return
+    pages = args.dir if os.path.isabs(args.dir) else os.path.join(root, args.dir)
+    copied, removed = _sync_tree(viewer, pages, {".git", "CNAME", ".nojekyll"})
+    log(f"已同步 viewer/ → {pages}（更新 {copied} 个文件，清理 {removed} 个多余文件）")
+    if args.no_git:
+        return
+    git = find_git()
+    if not git:
+        log("! 没有找到 git，跳过提交与推送（文件已同步）")
+        return
+    if not os.path.exists(os.path.join(pages, ".git")):
+        log("! 目标目录不是 git 仓库（缺少 .git），仅完成文件同步")
+        return
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+
+    def run(*a):
+        return subprocess.run([git, "-C", pages, *a], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", env=env)
+
+    run("add", "-A")
+    st = run("status", "--porcelain")
+    if not (st.stdout or "").strip():
+        log("没有文件变化，无需提交")
+        return
+    msg = args.message or f"deploy: update viewer ({datetime.now(BJ_TZ).strftime('%Y-%m-%d %H:%M')})"
+    cm = run("commit", "-m", msg)
+    if cm.returncode != 0:
+        cm = run("-c", "user.name=bilivault", "-c", "user.email=bilivault@users.noreply.github.com", "commit", "-m", msg)
+    if cm.returncode != 0:
+        log("! git commit 失败：" + ((cm.stderr or cm.stdout or "").strip()[-300:]))
+        return
+    log("已提交：" + msg)
+    if args.no_push:
+        return
+    push = run("push", "origin", args.branch)
+    if push.returncode != 0:
+        log("! git push 失败：" + ((push.stderr or push.stdout or "").strip()[-400:]))
+        return
+    log(f"已推送到 origin/{args.branch}，稍等片刻 GitHub Pages 会自动更新")
+
+
+def cmd_sync(args):
+    """刷新所有存档的元数据（播放/点赞等），并检测原视频是否已下架。"""
+    root = os.path.abspath(args.root)
+    store = Store(os.path.join(root, "archive.db"))
+    client = BiliClient(cookie=load_cookie(root), min_interval=args.interval)
+    rows = store.list_videos()
+    if args.limit:
+        rows = rows[:args.limit]
+    if not rows:
+        log("还没有存档。")
+        return
+    down = 0
+    for r in rows:
+        bvid = r["bvid"]
+        try:
+            view = client.view(bvid=bvid)
+        except BiliError as e:
+            msg = str(e)
+            if str(e.code) in ("-404", "-403", "-400", "62002", "62004") or "404" in msg or "下架" in msg or "不存在" in msg:
+                if (r["status"] or "normal") != "notfound":
+                    store.mark_video_status(bvid, "notfound")
+                    log(f"{bvid}  已无法访问 → 标记为「已下架」，本地快照保留")
+                else:
+                    log(f"{bvid}  仍不可访问（已下架）")
+                down += 1
+            else:
+                log(f"{bvid}  刷新失败（{e}），保持原状态")
+            continue
+        store.save_video(view)
+        tags = _fetch_tags(client, bvid)
+        if tags:
+            store.set_tags(bvid, tags)
+        stat = view.get("stat") or {}
+        log(f"{bvid}  元数据已刷新：播放 {stat.get('view')} · 弹幕 {stat.get('danmaku')} · 评论 {stat.get('reply')}")
+    for r in store.list_videos():
+        render.build_video(store, root, r["bvid"])
+    render.build_library(store, root)
+    log(f"同步完成：{len(rows)} 个存档（其中不可访问 {down} 个），已重建查看器")
+
+
+def _fmt_ts(ts) -> str:
+    try:
+        return datetime.fromtimestamp(int(ts), BJ_TZ).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return "-"
+
+
+def _fmt_duration(sec) -> str:
+    sec = int(sec or 0)
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def cmd_export(args):
+    root = os.path.abspath(args.root)
+    store = Store(os.path.join(root, "archive.db"))
+    data = store.load_viewer_data(args.bvid)
+    if not data:
+        log(f"数据库里没有 {args.bvid} 的存档")
+        return
+    v = data["video"]
+    stat = v.get("stat") or {}
+    owner_name = v.get("owner_name") or ""
+    owner_mid = v.get("owner_mid") or ""
+    if args.format == "json":
+        out_obj = {
+            "meta": {k: v.get(k) for k in ("bvid", "aid", "cid", "title", "description", "pubdate", "duration",
+                                           "tname", "owner_mid", "owner_name", "status", "first_seen", "last_seen")},
+            "stat": stat, "counts": data["counts"], "comments": data["comments"],
+            "danmaku": data["danmaku"], "runs": data["runs"],
+        }
+        text = json.dumps(out_obj, ensure_ascii=False, indent=1)
+        default_out = os.path.join(root, "export", f"{v['bvid']}.json")
+    else:
+        L = []
+        L.append(f"# {v.get('title') or v['bvid']}")
+        L.append("")
+        L.append(f"- BV：{v['bvid']} · AV {v.get('aid')} · UP：{owner_name}（UID {owner_mid}）")
+        L.append(f"- 发布：{_fmt_ts(v.get('pubdate'))} · 时长 {_fmt_duration(v.get('duration'))} · 分区 {v.get('tname') or '-'}")
+        L.append(f"- 原始数据：播放 {stat.get('view', 0)} · 弹幕 {stat.get('danmaku', 0)} · 评论 {stat.get('reply', 0)} · 点赞 {stat.get('like', 0)} · 投币 {stat.get('coin', 0)} · 收藏 {stat.get('favorite', 0)} · 分享 {stat.get('share', 0)}")
+        c = data["counts"]
+        L.append(f"- 离线存档：一级评论 {c['comments_top']} 条 · 含楼中楼共 {c['comments_all']} 条 · 弹幕 {c['danmaku']} 条 · 采集于 {str(v.get('last_seen') or '')[:16].replace('T', ' ')}")
+        L.append("")
+        L.append("## 简介")
+        L.append("")
+        L.append((v.get("description") or "（空）").strip())
+        L.append("")
+        tags = []
+        try:
+            tags = json.loads(v.get("tags_json") or "[]")
+        except Exception:
+            pass
+        if tags:
+            L.append("## 标签")
+            L.append("")
+            L.append(" · ".join(tags))
+            L.append("")
+        top = data["comments"][: args.top] if args.top else data["comments"]
+        L.append(f"## 评论（前 {len(top)} 条主评论，共 {len(data['comments'])} 条）")
+        L.append("")
+        for i, cm in enumerate(top, 1):
+            badges = []
+            if str(cm.get("mid")) == str(owner_mid):
+                badges.append("UP")
+            if cm.get("level"):
+                badges.append("LV%s" % cm["level"])
+            if cm.get("vip"):
+                badges.append("大会员")
+            badges.append("赞 %s" % (cm.get("like") or 0))
+            if cm.get("pinned"):
+                badges.append("置顶")
+            L.append(f"### {i}. {cm.get('name') or '匿名用户'}（{' · '.join(badges)}）")
+            L.append("")
+            loc = (" · IP属地：" + cm["loc"]) if cm.get("loc") else ""
+            L.append(f"_{_fmt_ts(cm.get('ctime'))}{loc}_")
+            L.append("")
+            for line in (str(cm.get("msg") or "").splitlines() or [""]):
+                L.append("> " + line)
+            L.append("")
+            for r in (cm.get("replies") or []):
+                rloc = (" · IP属地：" + r["loc"]) if r.get("loc") else ""
+                L.append(f"- **{r.get('name') or '匿名用户'}**（赞 {r.get('like') or 0} · {_fmt_ts(r.get('ctime'))}{rloc}）：{str(r.get('msg') or '').replace(chr(10), ' ')}")
+            if cm.get("replies"):
+                L.append("")
+        if args.with_danmaku:
+            L.append(f"## 弹幕（{len(data['danmaku'])} 条）")
+            L.append("")
+            for d in data["danmaku"]:
+                mm = int(d[0]) // 60000
+                ss = (int(d[0]) // 1000) % 60
+                L.append(f"- `{mm:02d}:{ss:02d}` {d[5]}")
+            L.append("")
+        text = "\n".join(L)
+        default_out = os.path.join(root, "export", f"{v['bvid']}.md")
+    out = args.out or default_out
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(text)
+    log(f"已导出：{out}（{len(text):,} 字符）")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="bilivault", description="BiliVault — B 站视频弹幕与评论区离线存档")
     p.add_argument("--root", default=".", help="项目根目录（默认当前目录）")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    p_add = sub.add_parser("add", help="抓取视频并生成离线查看器")
-    p_add.add_argument("target", help="BV 号 / av 号 / 视频链接")
+    p_add = sub.add_parser("add", help="抓取视频并生成离线查看器（可一次给多个）")
+    p_add.add_argument("target", nargs="+", help="BV 号 / av 号 / 视频链接（可一次多个）")
     p_add.add_argument("--no-video", action="store_true", help="不下载视频本体")
+    p_add.add_argument("--page", type=int, default=1, help="多 P 视频抓第几 P 的弹幕/视频（默认 1）")
     p_add.add_argument("--max-pages", type=int, default=0, help="本次最多再抓 N 页一级评论（可断点续抓）")
     p_add.add_argument("--interval", type=float, default=0.6, help="请求间隔秒数（默认 0.6，遇到 412 会自动冷却重试）")
     p_add.set_defaults(func=cmd_add)
@@ -468,6 +740,27 @@ def main(argv=None):
     p_s = sub.add_parser("serve", help="本地预览（http.server）")
     p_s.add_argument("--port", type=int, default=8000)
     p_s.set_defaults(func=cmd_serve)
+
+    p_d = sub.add_parser("deploy", help="把 viewer/ 同步到 _pages 并推送到 GitHub Pages")
+    p_d.add_argument("--dir", default="_pages", help="Pages 工作副本目录（默认 _pages）")
+    p_d.add_argument("--branch", default="gh-pages", help="推送分支（默认 gh-pages）")
+    p_d.add_argument("--message", default="", help="git commit 说明")
+    p_d.add_argument("--no-push", action="store_true", help="只提交不推送")
+    p_d.add_argument("--no-git", action="store_true", help="只同步文件，不操作 git")
+    p_d.set_defaults(func=cmd_deploy)
+
+    p_sy = sub.add_parser("sync", help="刷新所有存档的元数据并检测原视频是否已下架")
+    p_sy.add_argument("--limit", type=int, default=0, help="只刷新最近 N 个存档")
+    p_sy.add_argument("--interval", type=float, default=1.2, help="请求间隔秒数（默认 1.2）")
+    p_sy.set_defaults(func=cmd_sync)
+
+    p_e = sub.add_parser("export", help="把某个存档导出为 Markdown / JSON")
+    p_e.add_argument("bvid")
+    p_e.add_argument("--format", choices=["md", "json"], default="md")
+    p_e.add_argument("--top", type=int, default=100, help="Markdown 里导出的主评论数（0 = 全部，默认 100）")
+    p_e.add_argument("--with-danmaku", action="store_true", help="Markdown 里附带弹幕列表")
+    p_e.add_argument("--out", default="", help="输出文件路径（默认 export/<bvid>.md|json）")
+    p_e.set_defaults(func=cmd_export)
 
     args = p.parse_args(argv)
     try:

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BiliVault · 离线存档库</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23fb7299'/%3E%3Cpath d='M8 10h16v10.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 8 20.5zM13 13l6 3.5-6 3.5z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -21,8 +22,24 @@
     <span class="sub">视频 / 弹幕 / 评论区 · 离线快照</span>
   </div>
   <p class="lib-desc">这里存放个人离线备份的 B 站视频页面：打开后上方是本地视频与弹幕层，下方是完整评论区（头像、昵称、等级、IP 属地、楼中楼）与原弹幕列表。原视频即使下架，也仍可在这里查看当日的样子。</p>
+  <div class="lib-summary" id="libSummary"></div>
+  <div class="lib-tools">
+    <div class="lib-search"><input id="libSearch" placeholder="搜索标题 / UP 主 / BV 号 / 标签" autocomplete="off"></div>
+    <select id="libSort" title="排序方式">
+      <option value="new">最近采集</option>
+      <option value="old">最早采集</option>
+      <option value="view">原播放量最高</option>
+      <option value="reply">原评论数最多</option>
+      <option value="dm">原弹幕数最多</option>
+    </select>
+    <div class="lib-filter" id="libFilter">
+      <button data-f="all" class="active">全部</button>
+      <button data-f="normal">正常</button>
+      <button data-f="notfound">已下架</button>
+    </div>
+  </div>
   <div class="lib-grid" id="libGrid"></div>
-  <div class="empty-tip" id="libEmpty" hidden>还没有存档，先运行 <code>python -m bilivault add &lt;BV号&gt;</code></div>
+  <div class="empty-tip" id="libEmpty" hidden></div>
 </div>
 
 <footer class="bili-footer">
@@ -33,21 +50,101 @@
 <script>
 (function () {
   var L = window.__LIBRARY__ || [];
+  var state = { q: '', sort: 'new', filter: 'all' };
+  function $(s) { return document.querySelector(s); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  function fmtNum(n) { n = Number(n) || 0; if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万'; return String(n); }
+  function fmtNum(n) {
+    n = Number(n) || 0;
+    if (n >= 100000000) return (n / 100000000).toFixed(1).replace(/\.0$/, '') + '亿';
+    if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万';
+    return String(n);
+  }
+  // 支持从视频页顶栏带 ?q= 跳过来
+  try {
+    var m = /[?&]q=([^&]*)/.exec(location.search);
+    if (m) state.q = decodeURIComponent(m[1].replace(/\+/g, ' '));
+  } catch (e) {}
+  var searchEl = $('#libSearch');
+  searchEl.value = state.q;
+
   document.getElementById('libCount').textContent = '共 ' + L.length + ' 条存档';
-  var grid = document.getElementById('libGrid');
-  if (!L.length) { document.getElementById('libEmpty').hidden = false; return; }
-  grid.innerHTML = L.map(function (v) {
-    return '<a class="lib-card" href="v/' + encodeURIComponent(v.bvid) + '/index.html">' +
-      '<div class="lib-thumb"><img src="v/' + encodeURIComponent(v.bvid) + '/' + esc(v.cover) + '" alt="" loading="lazy">' +
-      (v.status === 'notfound' ? '<span class="lib-badge down">已下架 · 本地快照</span>' : '<span class="lib-badge">离线存档</span>') +
-      '<span class="lib-badge" style="left:auto;right:8px">' + esc(v.duration_text || '') + '</span></div>' +
-      '<div class="lib-body"><div class="lib-title">' + esc(v.title) + '</div>' +
-      '<div class="lib-up">UP：' + esc(v.owner) + '</div>' +
-      '<div class="lib-stats"><span>▶ ' + fmtNum(v.view) + '</span><span>弹幕 ' + fmtNum(v.danmaku) + '</span><span>评论 ' + fmtNum(v.reply) + '</span></div></div>' +
-      '<div class="lib-foot"><span>采集于 ' + esc(v.archived_at) + '</span><span>' + esc(v.bvid) + '</span></div></a>';
-  }).join('');
+
+  (function summary() {
+    var dm = 0, cm = 0, ups = {};
+    L.forEach(function (v) { dm += Number(v.dm_saved) || 0; cm += Number(v.c_saved) || 0; if (v.owner) ups[v.owner] = 1; });
+    $('#libSummary').innerHTML = L.length
+      ? ('<span>共 <b>' + L.length + '</b> 条存档</span><span>已存弹幕 <b>' + fmtNum(dm) + '</b> 条</span><span>已存评论 <b>' + fmtNum(cm) + '</b> 条（含楼中楼）</span><span>UP 主 <b>' + Object.keys(ups).length + '</b> 位</span>')
+      : '';
+  })();
+
+  function filtered() {
+    var list = L.slice();
+    var q = state.q.trim().toLowerCase();
+    if (q) {
+      list = list.filter(function (v) {
+        if (String(v.title || '').toLowerCase().indexOf(q) >= 0) return true;
+        if (String(v.owner || '').toLowerCase().indexOf(q) >= 0) return true;
+        if (String(v.bvid || '').toLowerCase().indexOf(q) >= 0) return true;
+        return (v.tags || []).some(function (t) { return String(t).toLowerCase().indexOf(q) >= 0; });
+      });
+    }
+    if (state.filter !== 'all') list = list.filter(function (v) { return (v.status || 'normal') === state.filter; });
+    var key = state.sort;
+    list.sort(function (a, b) {
+      if (key === 'old') return String(a.archived_at || '').localeCompare(String(b.archived_at || ''));
+      if (key === 'view') return (b.view || 0) - (a.view || 0);
+      if (key === 'reply') return (b.reply || 0) - (a.reply || 0);
+      if (key === 'dm') return (b.danmaku || 0) - (a.danmaku || 0);
+      return 0; // new：保持 library.js 里的顺序（first_seen 倒序）
+    });
+    return list;
+  }
+
+  function render() {
+    var list = filtered();
+    var grid = $('#libGrid'), empty = $('#libEmpty');
+    if (!L.length) {
+      grid.innerHTML = '';
+      empty.hidden = false;
+      empty.innerHTML = '还没有存档，先运行 <code>python -m bilivault add &lt;BV号&gt;</code>';
+      return;
+    }
+    if (!list.length) {
+      grid.innerHTML = '';
+      empty.hidden = false;
+      empty.textContent = '没有匹配的存档（搜索「' + state.q + '」' + (state.filter !== 'all' ? ' · 状态筛选：' + (state.filter === 'notfound' ? '已下架' : '正常') : '') + '）';
+      return;
+    }
+    empty.hidden = true;
+    grid.innerHTML = list.map(function (v) {
+      var tags = (v.tags || []).slice(0, 4).map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
+      return '<a class="lib-card" href="v/' + encodeURIComponent(v.bvid) + '/index.html">' +
+        '<div class="lib-thumb"><img src="v/' + encodeURIComponent(v.bvid) + '/' + esc(v.cover) + '" alt="" loading="lazy">' +
+        (v.status === 'notfound' ? '<span class="lib-badge down">已下架 · 本地快照</span>' : '<span class="lib-badge">离线存档</span>') +
+        '<span class="lib-badge" style="left:auto;right:8px">' + esc(v.duration_text || '') + '</span></div>' +
+        '<div class="lib-body"><div class="lib-title">' + esc(v.title) + '</div>' +
+        '<div class="lib-up">UP：' + esc(v.owner) + '</div>' +
+        (tags ? '<div class="lib-tags">' + tags + '</div>' : '') +
+        '<div class="lib-archive"><span>已存弹幕 <b>' + fmtNum(v.dm_saved) + '</b></span><span>已存评论 <b>' + fmtNum(v.c_saved) + '</b></span></div>' +
+        '<div class="lib-stats"><span>▶ ' + fmtNum(v.view) + '</span><span>弹幕 ' + fmtNum(v.danmaku) + '</span><span>评论 ' + fmtNum(v.reply) + '</span></div></div>' +
+        '<div class="lib-foot"><span>采集于 ' + esc(v.archived_at) + '</span><span>' + esc(v.bvid) + '</span></div></a>';
+    }).join('');
+  }
+
+  var timer = null;
+  searchEl.addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(function () { state.q = searchEl.value; render(); }, 150);
+  });
+  $('#libSort').onchange = function () { state.sort = this.value; render(); };
+  $('#libFilter').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-f]');
+    if (!b) return;
+    state.filter = b.dataset.f;
+    Array.prototype.forEach.call(this.querySelectorAll('button'), function (x) { x.classList.toggle('active', x === b); });
+    render();
+  });
+  render();
 })();
 </script>
 </body>

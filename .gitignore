@@ -8,6 +8,7 @@ config/
 _crawl*.log
 _preview_*.png
 _pages/
+export/
 __pycache__/
 *.pyc
 .git/
