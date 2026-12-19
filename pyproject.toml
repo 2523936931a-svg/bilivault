@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bilivault"
-version = "1.1.0"
+version = "1.1.1"
 description = "BiliVault — 把 B 站视频的弹幕与评论区搬回本地，重建成可离线浏览的 B 站风格静态网页"
 readme = "README.md"
 requires-python = ">=3.10"

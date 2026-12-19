@@ -8,6 +8,8 @@ import os
 import shutil
 from datetime import datetime, timedelta, timezone
 
+from . import fsutil
+
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "viewer_assets")
 BJ_TZ = timezone(timedelta(hours=8))
 
@@ -85,19 +87,21 @@ def build_video(store, root: str, bvid: str) -> str:
     cover_src = os.path.join(data_dir, "cover.jpg")
     cover_ok = os.path.exists(cover_src)
     if cover_ok:
-        shutil.copyfile(cover_src, os.path.join(vdir, "cover.jpg"))
+        fsutil.link_or_copy(cover_src, os.path.join(vdir, "cover.jpg"))
     up_src = os.path.join(data_dir, "up.jpg")
     up_ok = os.path.exists(up_src)
     if up_ok:
-        shutil.copyfile(up_src, os.path.join(vdir, "up.jpg"))
+        fsutil.link_or_copy(up_src, os.path.join(vdir, "up.jpg"))
 
     # ---- avatars ----
+    avatar_done: set[str] = set()
+
     def avatar_for(mid: str) -> tuple[str, bool]:
         src = os.path.join(avatar_cache, f"{mid}.webp")
         if mid and os.path.exists(src):
-            dst = os.path.join(avatars_dir, f"{mid}.webp")
-            if not os.path.exists(dst):
-                shutil.copyfile(src, dst)
+            if mid not in avatar_done:
+                avatar_done.add(mid)
+                fsutil.link_or_copy(src, os.path.join(avatars_dir, f"{mid}.webp"))
             return f"avatars/{mid}.webp", True
         return "../../assets/avatar-default.svg", False
 
@@ -116,7 +120,7 @@ def build_video(store, root: str, bvid: str) -> str:
                 continue
             src = os.path.join(emote_cache, fn)
             if os.path.exists(src):
-                shutil.copyfile(src, os.path.join(emotes_dir, fn))
+                fsutil.link_or_copy(src, os.path.join(emotes_dir, fn))
                 emote_map[name] = f"emotes/{fn}"
 
     # ---- comments ----
@@ -158,7 +162,7 @@ def build_video(store, root: str, bvid: str) -> str:
     video_file = os.path.join(data_dir, "video.mp4")
     has_video = os.path.exists(video_file)
     if has_video:
-        shutil.copyfile(video_file, os.path.join(vdir, "video.mp4"))
+        fsutil.link_or_copy(video_file, os.path.join(vdir, "video.mp4"))
 
     archived_iso = v.get("last_seen")
     meta = {

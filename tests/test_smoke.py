@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -13,12 +14,13 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from bilivault import cli, render  # noqa: E402
+from bilivault import cli, fsutil, render  # noqa: E402
 from bilivault.api import norm_comment, parse_danmaku_xml  # noqa: E402
 from bilivault.store import Store  # noqa: E402
 
@@ -119,6 +121,65 @@ class TestNormComment(unittest.TestCase):
         r["reply_control"] = {"location": "北京"}
         c = norm_comment(r, is_top=True)
         self.assertEqual(c["location"], "北京")
+
+
+class TestFsUtil(unittest.TestCase):
+    """硬链接去重工具：同盘硬链接、已有副本原地替换、跨盘回退复制、_sync_tree 联动。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="bilivault_fs_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _write(self, path, data=b"payload" * 64):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def test_link_or_copy_creates_hardlink(self):
+        src = self._write(os.path.join(self.tmp, "src.bin"))
+        dst = os.path.join(self.tmp, "sub", "dst.bin")
+        self.assertEqual(fsutil.link_or_copy(src, dst), "link")
+        self.assertTrue(os.path.samefile(src, dst))
+        self.assertEqual(fsutil.link_or_copy(src, dst), "same")
+
+    def test_existing_copy_is_replaced_by_hardlink(self):
+        src = self._write(os.path.join(self.tmp, "src.bin"))
+        dst = os.path.join(self.tmp, "dst.bin")
+        shutil.copy2(src, dst)
+        self.assertFalse(os.path.samefile(src, dst))
+        self.assertEqual(fsutil.link_or_copy(src, dst), "link")
+        self.assertTrue(os.path.samefile(src, dst))
+
+    def test_fallback_to_copy_when_hardlink_unavailable(self):
+        src = self._write(os.path.join(self.tmp, "src.bin"))
+        dst = os.path.join(self.tmp, "dst.bin")
+        with mock.patch("bilivault.fsutil.os.link", side_effect=OSError(errno.EXDEV, "cross-device link")):
+            self.assertEqual(fsutil.link_or_copy(src, dst), "copy")
+            self.assertFalse(os.path.samefile(src, dst))
+            self.assertFalse(fsutil.try_hardlink(src, os.path.join(self.tmp, "dst2.bin")))
+        with open(dst, "rb") as f:
+            self.assertEqual(f.read(), b"payload" * 64)
+
+    def test_sync_tree_relinks_identical_copies(self):
+        src = os.path.join(self.tmp, "viewer")
+        dst = os.path.join(self.tmp, "_pages")
+        os.makedirs(os.path.join(src, "v", "BV1"))
+        os.makedirs(os.path.join(dst, "v", "BV1"))
+        s = self._write(os.path.join(src, "v", "BV1", "video.mp4"), b"video" * 100)
+        d = os.path.join(dst, "v", "BV1", "video.mp4")
+        shutil.copy2(s, d)  # 旧版本留下的独立副本（size + mtime 与源一致）
+        self.assertEqual(cli._sync_tree(src, dst, set()), (0, 1, 0))
+        self.assertTrue(os.path.samefile(s, d))
+        # 再同步一次：已是硬链接，不重复计数
+        self.assertEqual(cli._sync_tree(src, dst, set()), (0, 0, 0))
+        # 新增文件 → 硬链接；dst 多余文件 → 清理
+        self._write(os.path.join(src, "index.html"), b"<html></html>")
+        self._write(os.path.join(dst, "stale.txt"), b"old")
+        self.assertEqual(cli._sync_tree(src, dst, set()), (1, 1, 1))
+        self.assertTrue(os.path.samefile(os.path.join(src, "index.html"),
+                                         os.path.join(dst, "index.html")))
+        self.assertFalse(os.path.exists(os.path.join(dst, "stale.txt")))
 
 
 class TestPipeline(unittest.TestCase):
@@ -244,12 +305,21 @@ class TestPipeline(unittest.TestCase):
     def test_render_and_export(self):
         self._run_cli("import-browser", self._make_export_json())
         store, *_ = self._seed_store()
+        os.makedirs(self.data_dir, exist_ok=True)
+        video_src = os.path.join(self.data_dir, "video.mp4")
+        with open(video_src, "wb") as f:
+            f.write(b"fake-mp4-bytes" * 32)
         info = render.build_video(store, self.tmp, self.bvid)
         self.assertIn("data.js", info)
         render.build_library(store, self.tmp)
 
         vdir = os.path.join(self.tmp, "viewer", "v", self.bvid)
         self.assertTrue(os.path.exists(os.path.join(vdir, "index.html")))
+        # 同盘：viewer 里的视频是 data 原件的硬链接，不占两份空间
+        self.assertTrue(os.path.samefile(video_src, os.path.join(vdir, "video.mp4")))
+        # 重复构建：不报错且仍然同一份文件
+        render.build_video(store, self.tmp, self.bvid)
+        self.assertTrue(os.path.samefile(video_src, os.path.join(vdir, "video.mp4")))
         data_js = _read(os.path.join(vdir, "data.js"))
         self.assertTrue(data_js.startswith("window.__BILI_DATA__ = "))
         payload = json.loads(data_js[len("window.__BILI_DATA__ = "):].rstrip().rstrip(";"))

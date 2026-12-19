@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from . import __version__, render
+from . import __version__, fsutil, render
 from .api import BiliClient, BiliError, UA, norm_comment
 from .store import Store
 
@@ -484,14 +484,18 @@ def find_git():
     return None
 
 
-def _sync_tree(src: str, dst: str, keep: set) -> tuple[int, int]:
+def _sync_tree(src: str, dst: str, keep: set) -> tuple[int, int, int]:
     """把 src 目录树同步到 dst：复制新增/变化的文件，清理 dst 里多余的文件。
 
+    同一磁盘分区优先用硬链接（os.link）指向 src 中的文件，不占额外空间；
+    跨分区或不支持硬链接时自动回退为复制。dst 里已存在且内容一致的独立副本也会原地换成硬链接。
     keep 中的顶层名字（如 CNAME / .nojekyll）与 .git 目录会保留。
+    返回 (更新数, 硬链接数, 清理数)。
     """
     os.makedirs(dst, exist_ok=True)
     src_set = set()
     copied = 0
+    linked = 0
     for dirpath, dirnames, filenames in os.walk(src):
         rel = os.path.relpath(dirpath, src)
         rel = "" if rel == "." else rel
@@ -503,14 +507,23 @@ def _sync_tree(src: str, dst: str, keep: set) -> tuple[int, int]:
             src_set.add(relf)
             dpath = os.path.join(dst, relf)
             try:
+                if os.path.exists(dpath) and os.path.samefile(s, dpath):
+                    continue  # 已经是同一份文件（硬链接）
+            except OSError:
+                pass
+            try:
                 same = (os.path.exists(dpath) and os.path.getsize(dpath) == os.path.getsize(s)
                         and int(os.path.getmtime(dpath)) == int(os.path.getmtime(s)))
             except OSError:
                 same = False
-            if not same:
-                os.makedirs(os.path.dirname(dpath), exist_ok=True)
-                shutil.copy2(s, dpath)
-                copied += 1
+            if same:
+                # 内容一致但仍是独立副本：原地换成硬链接去重，跨盘失败则保持原样
+                if fsutil.try_hardlink(s, dpath):
+                    linked += 1
+                continue
+            copied += 1
+            if fsutil.link_or_copy(s, dpath) == "link":
+                linked += 1
     removed = 0
     for dirpath, dirnames, filenames in os.walk(dst):
         rel = os.path.relpath(dirpath, dst)
@@ -527,7 +540,7 @@ def _sync_tree(src: str, dst: str, keep: set) -> tuple[int, int]:
                     removed += 1
                 except OSError:
                     pass
-    return copied, removed
+    return copied, linked, removed
 
 
 def cmd_deploy(args):
@@ -537,8 +550,8 @@ def cmd_deploy(args):
         log("viewer/ 尚未生成，请先运行 build")
         return
     pages = args.dir if os.path.isabs(args.dir) else os.path.join(root, args.dir)
-    copied, removed = _sync_tree(viewer, pages, {".git", "CNAME", ".nojekyll"})
-    log(f"已同步 viewer/ → {pages}（更新 {copied} 个文件，清理 {removed} 个多余文件）")
+    copied, linked, removed = _sync_tree(viewer, pages, {".git", "CNAME", ".nojekyll"})
+    log(f"已同步 viewer/ → {pages}（更新 {copied} 个文件，硬链接 {linked} 个，清理 {removed} 个多余文件）")
     if args.no_git:
         return
     git = find_git()

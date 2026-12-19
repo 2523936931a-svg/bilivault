@@ -142,6 +142,7 @@ bilivault add BV1xxxxxxxxx
 bilivault/                 # Python 包（抓取/存储/渲染）
   api.py                   # B 站接口客户端：view、弹幕 protobuf、评论游标翻页、楼中楼
   store.py                 # SQLite：videos / users / comments / danmaku / sync_runs
+  fsutil.py                # 同盘硬链接去重（link_or_copy / try_hardlink），跨盘自动回退复制
   render.py                # 生成 viewer/ 静态站点
   cli.py                   # 命令行入口（add / build / list / serve / deploy / sync / export / import-browser）
   viewer_assets/           # 查看器模板（html/css/js）
@@ -161,6 +162,8 @@ viewer/                    # 生成的静态站点（可直接部署）
 config/cookies.txt         # 可选
 ```
 
+> **硬链接去重**：`viewer/` 和 `_pages/` 里的视频、封面、UP 头像、用户头像、表情图片，在**同一块磁盘**上都是指向 `data/` 原件的硬链接（`os.link`）——三处路径共用同一份磁盘数据，不重复占空间；`build` 与 `deploy` 会自动把旧的独立副本原地换成硬链接。如果 data 与输出目录不在同一分区（或文件系统不支持硬链接），自动回退为普通复制，功能不受影响。
+
 ## 五、数据说明与边界
 
 - **评论**：一级评论按「热门」游标全量翻页；楼中楼按 `rcount` 全量抓取（主评论里内嵌的预览不足时才请求 `reply/reply`）。每条评论保存：rpid、发送者 mid、昵称、头像、等级、性别、大会员状态、正文（含表情占位 `[表情名]`）、时间、点赞、回复数、IP 属地、UP 是否点赞/回复。
@@ -178,7 +181,8 @@ python -m bilivault --help                  # CLI 帮助
 ```
 
 - `tests/test_smoke.py` 用合成数据覆盖：弹幕 XML 解析、评论字段归一化、`import-browser` 落盘、
-  SQLite 存取与 `gone` 标记、`build_video` / `build_library` 渲染、`list` / `export`（md+json）。
+  SQLite 存取与 `gone` 标记、`build_video` / `build_library` 渲染、`list` / `export`（md+json）、
+  硬链接去重（`fsutil.link_or_copy` / `try_hardlink` 跨盘回退、`_sync_tree` 原地转硬链接）。
 - 仓库自带 GitHub Actions CI（`.github/workflows/ci.yml`），在 Python 3.10 / 3.12 / 3.13 下跑编译检查 + 测试。
 - 改动抓取/渲染逻辑后建议再跑一次真实 `add BV... --no-video` 做手工回归。
 
