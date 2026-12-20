@@ -52,6 +52,7 @@ python -m bilivault add BV1aaa BV1bbb --no-video  # 一次抓多个，只存弹�
 python -m bilivault add BV1xxx --page 2           # 多 P 视频：抓第 2 P 的弹幕（视频另存为 video_p2.mp4）
 python -m bilivault add "https://www.bilibili.com/video/BV1oxmZz4EPL" --no-video   # 只存弹幕评论
 python -m bilivault add BV1oxmZz4EPL --max-pages 2   # 调试：只抓前 2 页评论（不会标记 gone）
+python -m bilivault add BV1xxx --max-height 720      # 视频超过 100MB（GitHub Pages 单文件上限）时降画质下载
 python -m bilivault build [BV号]                  # 用数据库重建查看器（不联网）
 python -m bilivault list                          # 列出所有存档（含本地已存弹幕/评论条数）
 python -m bilivault sync [--limit N]              # 刷新所有存档的播放/点赞等元数据，并检测原视频是否已下架
@@ -67,7 +68,7 @@ python -m bilivault import-browser <file.json>    # 导入浏览器抓取助手�
 
 | 命令 | 作用 | 常用参数 |
 |---|---|---|
-| `add <BV号\|链接...>` | 抓取视频并生成离线查看器（可重复执行做增量同步） | `--no-video`、`--page N`、`--max-pages N`、`--interval 秒` |
+| `add <BV号\|链接...>` | 抓取视频并生成离线查看器（可重复执行做增量同步） | `--no-video`、`--page N`、`--max-height N`、`--max-pages N`、`--interval 秒` |
 | `build [BV号]` | 用数据库重建查看器（不联网） | 省略 BV 号 = 重建全部 |
 | `list` | 列出所有存档与已存条数 | — |
 | `sync` | 刷新元数据、检测原视频下架（标 `notfound`） | `--limit N`、`--interval 秒` |

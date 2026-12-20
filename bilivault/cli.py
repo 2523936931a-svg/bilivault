@@ -85,12 +85,26 @@ def _fetch_tags(client: BiliClient, bvid: str) -> list[str]:
         return []
 
 
-def _download_video(root: str, bvid: str, page: int = 1) -> bool:
+PAGES_FILE_LIMIT = 100 * 1048576  # GitHub Pages / git 单文件上限 100 MB（超过会被拒收）
+
+
+def _warn_if_oversize(path: str):
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return
+    if size > PAGES_FILE_LIMIT:
+        log(f"  ! 视频 {size / 1048576:.1f} MB 超过 GitHub Pages 单文件 100 MB 上限，deploy 会被拒收；"
+            "可删除该视频后重新 add 并加 --max-height 720（或更小）")
+
+
+def _download_video(root: str, bvid: str, page: int = 1, max_height: int = 1080) -> bool:
     data_dir = os.path.join(root, "data", bvid)
     os.makedirs(data_dir, exist_ok=True)
     out_mp4 = os.path.join(data_dir, "video.mp4" if page <= 1 else f"video_p{page}.mp4")
     if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 10000:
         log(f"  视频已存在，跳过下载（{os.path.getsize(out_mp4) / 1048576:.1f} MB）")
+        _warn_if_oversize(out_mp4)
         return True
     yt = shutil.which("yt-dlp") or shutil.which("yt-dlp.exe")
     if not yt:
@@ -99,13 +113,13 @@ def _download_video(root: str, bvid: str, page: int = 1) -> bool:
     url = f"https://www.bilibili.com/video/{bvid}" + (f"?p={page}" if page > 1 else "")
     cmd = [
         yt, "--no-warnings", "--no-playlist", "--newline",
-        "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]",
+        "-f", f"bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/bv*[height<={max_height}]+ba/b[height<={max_height}]",
         "--merge-output-format", "mp4",
         "--remux-video", "mp4",
         "-o", os.path.join(data_dir, f"video{'' if page <= 1 else '_p' + str(page)}.%(ext)s"),
         url,
     ]
-    log("  yt-dlp 下载视频中（≤1080P）…")
+    log(f"  yt-dlp 下载视频中（≤{max_height}P）…")
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800,
                               encoding="utf-8", errors="replace")
@@ -126,6 +140,7 @@ def _download_video(root: str, bvid: str, page: int = 1) -> bool:
                 pass
     if os.path.exists(out_mp4):
         log(f"  视频就绪：{os.path.getsize(out_mp4) / 1048576:.1f} MB")
+        _warn_if_oversize(out_mp4)
         return True
     log("  ! yt-dlp 没有产出视频文件，继续生成纯文字查看器")
     return False
@@ -417,7 +432,7 @@ def _add_one(args, root, store, target):
     log(f"  表情：{len(emote_map)} 个")
 
     if not args.no_video:
-        _download_video(root, bvid, page_no)
+        _download_video(root, bvid, page_no, getattr(args, "max_height", 1080))
     else:
         log("  已跳过视频下载（--no-video）")
 
@@ -805,6 +820,8 @@ def main(argv=None):
     p_add.add_argument("target", nargs="+", help="BV 号 / av 号 / 视频链接（可一次多个）")
     p_add.add_argument("--no-video", action="store_true", help="不下载视频本体")
     p_add.add_argument("--page", type=int, default=1, help="多 P 视频抓第几 P 的弹幕/视频（默认 1）")
+    p_add.add_argument("--max-height", type=int, default=1080,
+                       help="视频最大高度（默认 1080；文件超过 GitHub Pages 100MB 上限时可用 720）")
     p_add.add_argument("--max-pages", type=int, default=0, help="本次最多再抓 N 页一级评论（可断点续抓）")
     p_add.add_argument("--interval", type=float, default=0.6, help="请求间隔秒数（默认 0.6，遇到 412 会自动冷却重试）")
     p_add.set_defaults(func=cmd_add)

@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -180,6 +181,34 @@ class TestFsUtil(unittest.TestCase):
         self.assertTrue(os.path.samefile(os.path.join(src, "index.html"),
                                          os.path.join(dst, "index.html")))
         self.assertFalse(os.path.exists(os.path.join(dst, "stale.txt")))
+
+    def test_download_video_max_height_and_oversize_warning(self):
+        data_dir = os.path.join(self.tmp, "data", "BV1DL0000001")
+        os.makedirs(data_dir, exist_ok=True)
+
+        def fake_run(cmd, **kw):
+            with open(os.path.join(data_dir, "video.mp4"), "wb") as f:
+                f.write(b"x" * 20000)
+            return subprocess.CompletedProcess(cmd, 0, "[Merger] ok", "")
+
+        buf = io.StringIO()
+        with mock.patch.object(cli.shutil, "which", return_value="yt-dlp"), \
+                mock.patch.object(cli.subprocess, "run", side_effect=fake_run) as m, \
+                mock.patch.object(cli, "PAGES_FILE_LIMIT", 10000), \
+                redirect_stdout(buf):
+            ok = cli._download_video(self.tmp, "BV1DL0000001", 1, max_height=720)
+        self.assertTrue(ok)
+        fmt = m.call_args[0][0][m.call_args[0][0].index("-f") + 1]
+        self.assertIn("height<=720", fmt)
+        self.assertNotIn("1080", fmt)
+        self.assertIn("≤720P", buf.getvalue())
+        self.assertIn("100 MB", buf.getvalue())  # 超过上限时给出提示
+        # 再次调用走「已存在，跳过下载」，但仍会检查体积
+        buf2 = io.StringIO()
+        with mock.patch.object(cli, "PAGES_FILE_LIMIT", 10000), redirect_stdout(buf2):
+            self.assertTrue(cli._download_video(self.tmp, "BV1DL0000001", 1, max_height=720))
+        self.assertIn("跳过下载", buf2.getvalue())
+        self.assertIn("100 MB", buf2.getvalue())
 
 
 class TestPipeline(unittest.TestCase):
