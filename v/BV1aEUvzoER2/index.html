@@ -7,6 +7,7 @@
 <meta name="description" content="BiliVault 离线存档 · 视频、弹幕与评论区本地留档">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23fb7299'/%3E%3Cpath d='M8 10h16v10.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 8 20.5zM13 13l6 3.5-6 3.5z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="../../assets/style.css">
+<script>(function(){try{var m=/[?&]theme=(dark|light)/.exec(location.search),t=m?m[1]:localStorage.getItem('bv_theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark')}catch(e){}})();</script>
 </head>
 <body>
 
@@ -25,6 +26,7 @@
     </div>
     <div class="header-right">
       <span>本地存档</span>
+      <button class="theme-btn" id="themeBtn" type="button" title="切换深色/浅色主题"></button>
       <span class="header-avatar">档</span>
     </div>
   </div>
@@ -132,9 +134,15 @@
       <div class="comments-head">
         <h2>评论 <span class="count" id="commentCount"></span></h2>
         <div class="sort-tabs" id="sortTabs">
-          <button data-sort="hot" class="active">最热</button><span style="color:#e3e5e7">|</span><button data-sort="new">最新</button><span style="color:#e3e5e7">|</span><button data-sort="like">按点赞</button>
+          <button data-sort="hot" class="active">最热</button><span class="sort-sep">|</span><button data-sort="new">最新</button><span class="sort-sep">|</span><button data-sort="like">按点赞</button>
         </div>
         <label class="up-only" title="只显示 UP 主发表过的主评论，或楼中楼里有 UP 主回复的主评论"><input type="checkbox" id="onlyUp"> 只看 UP 相关</label>
+        <select class="c-time" id="cTime" title="按评论发布时间筛选（相对采集时刻）">
+          <option value="0">全部时间</option>
+          <option value="7">近 7 天</option>
+          <option value="30">近 30 天</option>
+          <option value="365">近一年</option>
+        </select>
         <div class="c-search">
           <input id="cSearch" placeholder="搜索评论或回复" autocomplete="off">
           <button id="cSearchBtn">搜索</button>
@@ -179,6 +187,9 @@
         <input id="dmSearch" placeholder="搜索弹幕内容 / 发送者哈希" autocomplete="off">
         <span class="dm-stat" id="dmStat"></span>
       </div>
+      <div class="dm-search-extra" id="dmSearchExtra" hidden>
+        <label title="开启后播放器只渲染匹配搜索词的弹幕"><input type="checkbox" id="dmOnlyMatch"> 播放器仅显示匹配弹幕</label>
+      </div>
       <div class="dm-table" id="dmTable">
         <div class="dm-row head"><span>时间</span><span>弹幕内容</span><span class="d">发送时间</span></div>
         <div id="dmRows"></div>
@@ -211,6 +222,7 @@
 </footer>
 
 <script src="data.js"></script>
+<script src="../../assets/theme.js"></script>
 <script src="../../assets/app.js"></script>
 </body>
 </html>

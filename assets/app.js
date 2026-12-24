@@ -172,6 +172,7 @@
     video.poster = meta.cover || 'cover.jpg';
   } else {
     $('#noVideo').hidden = false;
+    player.classList.add('no-video');
   }
 
   var W = 0, H = 0, DPR = 1;
@@ -193,7 +194,7 @@
     if (!d[5]) return;
     var mode = Number(d[1]) || 1;
     if (mode === 7 || mode === 8 || mode === 9) return; // 高级/代码弹幕不渲染
-    DM.push({ t: Number(d[0]) / 1000, mode: mode, color: d[2], size: Number(d[3]) || 25, ctime: d[4], text: d[5] });
+    DM.push({ t: Number(d[0]) / 1000, mode: mode, color: d[2], size: Number(d[3]) || 25, ctime: d[4], text: d[5], hash: d[7] || '' });
   });
   DM.sort(function (a, b) { return a.t - b.t; });
 
@@ -207,6 +208,11 @@
       for (var i = 0; i < dmCfg.block.length; i++) {
         if (dmCfg.block[i] && txt.indexOf(dmCfg.block[i]) >= 0) return false;
       }
+    }
+    if (dmMatchOnly && dmQuery) {
+      var q = dmQuery.toLowerCase();
+      if (String(item.text || '').toLowerCase().indexOf(q) < 0 &&
+          String(item.hash || '').toLowerCase().indexOf(q) < 0) return false;
     }
     return true;
   }
@@ -592,6 +598,7 @@
     if (e.code === 'Escape') {
       var um = $('#userModal'); if (um && !um.hidden) { um.hidden = true; return; }
     }
+    if (document.querySelector('.user-modal:not([hidden])')) return; // 名片弹窗打开时不触发播放快捷键
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     else if (e.code === 'ArrowLeft') { if (hasVideo) { video.currentTime = Math.max(0, (video.currentTime || 0) - 5); toast('快退 5 秒'); } }
     else if (e.code === 'ArrowRight') { if (hasVideo) { video.currentTime = Math.min(durationOf(), (video.currentTime || 0) + 5); toast('快进 5 秒'); } }
@@ -620,6 +627,7 @@
   // ---------------- 弹幕列表（右栏） ----------------
   var dmShown = 0, dmTableEl = $('#dmRows'), dmRowsWrap = $('#dmRows'), dmStep = 1000;
   var dmQuery = '', dmView = D.danmaku || [];
+  var dmMatchOnly = false, dmBaseStat = '';
   function rebuildDmView() {
     var list = D.danmaku || [];
     if (!dmQuery) { dmView = list; return; }
@@ -641,7 +649,7 @@
       var d = list[i];
       html += '<div class="dm-row' + (d[8] ? ' gone' : '') + '" data-t="' + d[0] + '" title="' + esc(d[5]) + (d[7] ? '\n发送者哈希：' + esc(d[7]) : '') + '">' +
         '<span class="t">' + fmtDur(d[0] / 1000) + '</span>' +
-        '<span class="c">' + esc(d[5]) + '</span>' +
+        '<span class="c">' + hlText(d[5], dmQuery) + '</span>' +
         '<span class="d">' + (d[4] ? fmtMonthDayTime(d[4]) : '-') + '</span></div>';
     }
     dmRowsWrap.insertAdjacentHTML('beforeend', html);
@@ -666,29 +674,47 @@
     var inp = $('#dmSearch');
     if (!inp) return;
     var timer = null;
-    inp.addEventListener('input', function () {
-      clearTimeout(timer);
-      timer = setTimeout(function () {
-        dmQuery = inp.value.trim();
-        rebuildDmView();
-        renderDmRows(true);
-        updateDmStat();
-      }, 200);
-    });
     var list = D.danmaku || [], sc = 0, tp = 0, bt = 0;
     list.forEach(function (d) {
       var m = Number(d[1]) || 1;
       if (m === 5) tp++; else if (m === 4) bt++; else sc++;
     });
-    $('#dmStat').textContent = '滚 ' + sc + ' · 顶 ' + tp + ' · 底 ' + bt;
+    dmBaseStat = '滚 ' + sc + ' · 顶 ' + tp + ' · 底 ' + bt;
+    $('#dmStat').textContent = dmBaseStat;
+    function refreshMatches() {
+      dmQuery = inp.value.trim();
+      var extra = $('#dmSearchExtra');
+      if (extra) extra.hidden = !dmQuery;
+      if (!dmQuery) {
+        dmMatchOnly = false;
+        var ck = $('#dmOnlyMatch');
+        if (ck) ck.checked = false;
+      }
+      rebuildDmView();
+      renderDmRows(true);
+      updateDmStat();
+      resetDm(video.currentTime || 0);
+      drawDm(video.currentTime || 0);
+    }
+    inp.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(refreshMatches, 200);
+    });
+    var onlyEl = $('#dmOnlyMatch');
+    if (onlyEl) onlyEl.onchange = function () {
+      dmMatchOnly = this.checked;
+      resetDm(video.currentTime || 0);
+      drawDm(video.currentTime || 0);
+      toast(dmMatchOnly ? '播放器只显示匹配的弹幕' : '已恢复显示全部弹幕');
+    };
   })();
   function updateDmStat() {
     var el = $('#dmStat');
-    if (el && dmQuery) el.textContent = '匹配 ' + dmView.length + ' 条';
+    if (el) el.textContent = dmQuery ? ('匹配 ' + dmView.length + ' 条') : dmBaseStat;
   }
 
   // ---------------- 评论区 ----------------
-  var state = { sort: 'hot', shown: 20, expanded: {}, filter: '', onlyUp: false };
+  var state = { sort: 'hot', shown: 20, expanded: {}, filter: '', onlyUp: false, timeRange: 0 };
   var PAGE = 20;
   var commentList = $('#commentList'), loadMoreBtn = $('#loadMore'), listEnd = $('#listEnd');
 
@@ -722,6 +748,10 @@
       list = list.filter(function (c) {
         return String(c.mid) === ownerMid || (c.replies || []).some(function (r) { return String(r.mid) === ownerMid; });
       });
+    }
+    if (state.timeRange) {
+      var cut = (Number(meta.archived_ms) || Date.now()) / 1000 - state.timeRange * 86400;
+      list = list.filter(function (c) { return (c.ctime || 0) >= cut; });
     }
     var f = state.filter.toLowerCase();
     if (f) {
@@ -769,6 +799,7 @@
     if (replies.length) {
       namesByRpid = {};
       for (var k = 0; k < replies.length; k++) namesByRpid[replies[k].rpid] = replies[k].name;
+      namesByRpid[c.rpid] = c.name; // 楼中楼直接回复主评论时显示「回复 @主评论作者」
     }
     var h = '<div class="c-item" data-rpid="' + esc(c.rpid) + '">' +
       '<img class="c-avatar" src="' + esc(c.avatar) + '" alt="" loading="lazy" data-uid="' + esc(c.mid) + '" data-avatar="' + esc(c.avatar) + '" title="查看 ' + esc(c.name) + ' 在本视频的发言">' +
@@ -803,7 +834,11 @@
     var shown = Math.min(list.length, state.shown);
     var kw = state.filter;
     if (!list.length) {
-      var tip = state.filter ? ('没有找到包含「' + esc(state.filter) + '」的评论') : (state.onlyUp ? '这个视频里没有 UP 主相关的评论' : '暂无评论');
+      var tip;
+      if (state.filter) tip = '没有找到包含「' + esc(state.filter) + '」的评论';
+      else if (state.onlyUp) tip = '这个视频里没有 UP 主相关的评论';
+      else if (state.timeRange) tip = '所选时间范围内没有评论';
+      else tip = '暂无评论';
       commentList.innerHTML = '<div class="empty-tip">' + tip + '</div>';
     } else {
       var h = '';
@@ -882,6 +917,8 @@
   });
   var onlyUpEl = $('#onlyUp');
   if (onlyUpEl) onlyUpEl.onchange = function () { state.onlyUp = this.checked; state.shown = PAGE; renderComments(); };
+  var timeEl = $('#cTime');
+  if (timeEl) timeEl.onchange = function () { state.timeRange = Number(this.value) || 0; state.shown = PAGE; renderComments(); };
   var searchTimer = null;
   function doSearch() {
     state.filter = ($('#cSearch').value || '').trim();
