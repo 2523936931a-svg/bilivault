@@ -598,9 +598,20 @@ def cmd_deploy(args):
     log("已提交：" + msg)
     if args.no_push:
         return
-    push = run("push", "origin", args.branch)
+    tries = max(1, int(getattr(args, "push_retries", 3) or 1))
+    push = None
+    for attempt in range(1, tries + 1):
+        push = run("push", "origin", args.branch)
+        if push.returncode == 0:
+            break
+        err = (push.stderr or push.stdout or "").strip()
+        if attempt < tries:
+            wait = 3 * attempt
+            log(f"! git push 第 {attempt}/{tries} 次失败（网络抖动？），{wait} 秒后重试：{err[-160:]}")
+            time.sleep(wait)
     if push.returncode != 0:
         log("! git push 失败：" + ((push.stderr or push.stdout or "").strip()[-400:]))
+        log("  提交已在本地 _pages 里，网络恢复后重新 deploy 或手动 git push 即可")
         return
     log(f"已推送到 origin/{args.branch}，稍等片刻 GitHub Pages 会自动更新")
 
@@ -751,28 +762,15 @@ def cmd_export(args):
     log(f"已导出：{out}（{len(text):,} 字符）")
 
 
-def cmd_import_browser(args):
-    """导入 tools/browser-crawl.js 在浏览器里导出的评论 JSON，落盘成 add 可直接复用的 raw / sub_cache。"""
-    root = os.path.abspath(args.root)
-    src = os.path.abspath(args.file)
-    if not os.path.exists(src):
-        log(f"找不到文件：{src}")
-        return
-    try:
-        with open(src, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception as e:
-        log(f"读取失败（不是合法 JSON？）：{e}")
-        return
-    bvid = str(data.get("bvid") or args.bvid or "").strip()
+def _import_browser_one(root: str, data: dict, bvid_arg: str = "") -> str:
+    """把一份 browser-crawl.js 导出的 dict 落盘成 add 可复用的 raw / sub_cache，返回日志文本。"""
+    bvid = str(data.get("bvid") or bvid_arg or "").strip()
     if not bvid:
-        log("JSON 里没有 bvid，请用 --bvid 指定")
-        return
+        raise ValueError("JSON 里没有 bvid，请用 --bvid 指定")
     tops = data.get("tops") or []
     subs = data.get("subs") or {}
     if not tops:
-        log("JSON 里没有 tops（一级评论），无法导入")
-        return
+        raise ValueError("JSON 里没有 tops（一级评论），无法导入")
     data_dir = os.path.join(root, "data", bvid)
     sub_dir = os.path.join(data_dir, "sub_cache")
     os.makedirs(sub_dir, exist_ok=True)
@@ -805,9 +803,60 @@ def cmd_import_browser(args):
     }
     with open(os.path.join(data_dir, "crawl_comments.json"), "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False)
-    log(f"[{bvid}] 已导入浏览器抓取结果：一级评论 {got} 条，楼中楼 {sub_n} 组 / {sub_total} 条")
-    log(f"  数据目录：{data_dir}")
-    log(f"  下一步：  python -m bilivault add {bvid}")
+    return (f"[{bvid}] 已导入浏览器抓取结果：一级评论 {got} 条，楼中楼 {sub_n} 组 / {sub_total} 条\n"
+            f"  数据目录：{data_dir}\n"
+            f"  下一步：  python -m bilivault add {bvid}")
+
+
+def _read_import_file(src: str):
+    """读取单个 JSON，或 zip（zip 里可放多份导出 JSON，便于一次导入多条存档）。返回 ([(名字, dict)], 错误)。"""
+    if src.lower().endswith(".zip"):
+        import zipfile
+        try:
+            out = []
+            with zipfile.ZipFile(src) as zf:
+                for name in zf.namelist():
+                    base = os.path.basename(name)
+                    if not base.lower().endswith(".json") or base.startswith(".") or "__MACOSX" in name:
+                        continue
+                    try:
+                        out.append((name, json.loads(zf.read(name).decode("utf-8-sig"))))
+                    except Exception as e:
+                        log(f"跳过 {name}：读取失败（{e}）")
+            return out, ("" if out else "zip 里没有找到可导入的 JSON 文件")
+        except Exception as e:
+            return [], f"读取 zip 失败：{e}"
+    try:
+        with open(src, "r", encoding="utf-8-sig") as f:
+            return [("", json.load(f))], ""
+    except Exception as e:
+        return [], f"读取失败（不是合法 JSON？）：{e}"
+
+
+def cmd_import_browser(args):
+    """导入 tools/browser-crawl.js 在浏览器里导出的评论 JSON（或包含多份 JSON 的 zip）。"""
+    root = os.path.abspath(args.root)
+    src = os.path.abspath(args.file)
+    if not os.path.exists(src):
+        log(f"找不到文件：{src}")
+        return
+    items, err = _read_import_file(src)
+    if err:
+        log(err)
+        return
+    ok = 0
+    for name, data in items:
+        label = name or os.path.basename(src)
+        if not isinstance(data, dict):
+            log(f"[{label}] 不是有效的评论导出 JSON（顶层应为对象），已跳过")
+            continue
+        try:
+            log(_import_browser_one(root, data, args.bvid if len(items) == 1 else ""))
+            ok += 1
+        except ValueError as e:
+            log(f"[{label}] {e}")
+    if len(items) > 1:
+        log(f"共导入 {ok}/{len(items)} 个文件")
 
 
 def main(argv=None):
@@ -843,6 +892,7 @@ def main(argv=None):
     p_d.add_argument("--message", default="", help="git commit 说明")
     p_d.add_argument("--no-push", action="store_true", help="只提交不推送")
     p_d.add_argument("--no-git", action="store_true", help="只同步文件，不操作 git")
+    p_d.add_argument("--push-retries", type=int, default=3, help="git push 失败时自动重试次数（默认 3，应对网络抖动）")
     p_d.set_defaults(func=cmd_deploy)
 
     p_sy = sub.add_parser("sync", help="刷新所有存档的元数据并检测原视频是否已下架")
@@ -858,8 +908,8 @@ def main(argv=None):
     p_e.add_argument("--out", default="", help="输出文件路径（默认 export/<bvid>.md|json）")
     p_e.set_defaults(func=cmd_export)
 
-    p_ib = sub.add_parser("import-browser", help="导入 tools/browser-crawl.js 导出的评论 JSON，供 add 直接复用")
-    p_ib.add_argument("file", help="浏览器导出的 bilivault-<BV号>-comments.json")
+    p_ib = sub.add_parser("import-browser", help="导入 tools/browser-crawl.js 导出的评论 JSON / zip，供 add 直接复用")
+    p_ib.add_argument("file", help="浏览器导出的 bilivault-<BV号>-comments.json，或包含多份导出 JSON 的 .zip")
     p_ib.add_argument("--bvid", default="", help="JSON 里缺 bvid 时手动指定")
     p_ib.set_defaults(func=cmd_import_browser)
 

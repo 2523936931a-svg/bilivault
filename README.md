@@ -19,6 +19,8 @@
 
 ![存档库首页](docs/screenshot-library.png)
 
+![深色模式](docs/screenshot-dark.png)
+
 > 在线演示（GitHub Pages）：<http://bili.wcjjws7699.cv/>
 
 ## 目录
@@ -59,7 +61,7 @@ python -m bilivault sync [--limit N]              # 刷新所有存档的播放/
 python -m bilivault export <BV号> [--format md|json] [--top 100] [--with-danmaku]   # 导出 Markdown / JSON
 python -m bilivault serve --port 8000             # 本地起 http 服务预览 http://127.0.0.1:8000/
 python -m bilivault deploy                        # 把 viewer/ 同步到 _pages 并推送 gh-pages（上线）
-python -m bilivault import-browser <file.json>    # 导入浏览器抓取助手导出的评论 JSON（见第三节）
+python -m bilivault import-browser <file.json|zip>  # 导入浏览器抓取助手导出的评论 JSON / 打包 zip（见第三节）
 ```
 
 打开 `viewer/index.html` 是存档库首页；`viewer/v/<BV号>/index.html` 是单个视频页。
@@ -73,9 +75,9 @@ python -m bilivault import-browser <file.json>    # 导入浏览器抓取助手�
 | `list` | 列出所有存档与已存条数 | — |
 | `sync` | 刷新元数据、检测原视频下架（标 `notfound`） | `--limit N`、`--interval 秒` |
 | `export <BV号>` | 导出 Markdown / JSON | `--format md\|json`、`--top N`、`--with-danmaku`、`--out 路径` |
-| `import-browser <json>` | 导入浏览器抓取助手导出的评论 | `--bvid`（JSON 缺 bvid 时） |
+| `import-browser <json\|zip>` | 导入浏览器抓取助手导出的评论（支持多份 JSON 打包的 zip） | `--bvid`（JSON 缺 bvid 时） |
 | `serve` | 本地 http 预览 | `--port N` |
-| `deploy` | 同步 `viewer/` → `_pages/` 并推送到 GitHub Pages | `--dir`、`--branch`、`--message`、`--no-push`、`--no-git` |
+| `deploy` | 同步 `viewer/` → `_pages/` 并推送到 GitHub Pages | `--dir`、`--branch`、`--message`、`--no-push`、`--no-git`、`--push-retries N` |
 
 全局参数：`--root <目录>` 指定项目根目录（默认当前目录）。
 
@@ -97,13 +99,14 @@ python -m bilivault import-browser <file.json>    # 导入浏览器抓取助手�
 - **快捷键**：空格 播放/暂停、← / → 快退/快进 5s、↑ / ↓ 音量、M 静音、D 弹幕开关、F 全屏
 - **工具箱**：截取当前画面（视频帧 + 弹幕层 PNG，需 http(s) 下打开）、画中画、宽屏模式（隐藏右栏放大播放器）、循环播放
 - **播放进度记忆**：离开后再打开会提示「上次看到 mm:ss，继续播放 / 从头开始」
-- 右栏弹幕列表：搜索框（按内容或发送者哈希过滤）、类型统计（滚/顶/底）、点击跳转到进度、已消失弹幕置灰
-- 评论区：置顶 / 最热 / 最新 / 按点赞 切换、「只看 UP 相关」、搜索主评论+楼中楼并**高亮关键词**、分页加载更多、表情图片、LV 等级、大会员、UP 主点赞/回复标记、IP 属地
+- 右栏弹幕列表：搜索框（按内容或发送者哈希过滤并**高亮**关键词，可勾选「播放器仅显示匹配弹幕」）、类型统计（滚/顶/底）、点击跳转到进度、已消失弹幕置灰
+- 评论区：置顶 / 最热 / 最新 / 按点赞 切换、**时间范围筛选**（全部 / 近 7 天 / 近 30 天 / 近一年）、「只看 UP 相关」、搜索主评论+楼中楼并**高亮关键词**、分页加载更多、表情图片、LV 等级、大会员、UP 主点赞/回复标记、IP 属地
 - 楼中楼：默认折叠 3 条 → 20 条 → 全部；**显示「回复 @某人」**；被删除的足迹标记「已不可见」
 - **用户名片**：点任意头像/昵称，弹出 TA 在本视频的发言数、累计获赞、IP 属地、最早发言时间
+- **深色模式**：右上角一键切换浅色/深色主题（记忆选择，也支持 `?theme=dark` / `?theme=light`）
 - 「接下来播放」其他存档、「关于这个存档」（采集时间、条数、**历次同步记录**）、**导出评论 JSON / 弹幕 CSV** 按钮、回到顶部
 
-**存档库首页（`viewer/index.html`）**：卡片网格列出所有视频；顶部汇总（存档数 / 已存弹幕 / 已存评论 / UP 主数）、实时搜索（标题 / UP 主 / BV 号 / 标签）、排序（采集时间 / 播放 / 评论 / 弹幕）、状态筛选（全部 / 正常 / 已下架）；顶部搜索框带 `?q=` 参数可直接跳转过滤。
+**存档库首页（`viewer/index.html`）**：卡片网格列出所有视频；顶部汇总（存档数 / 已存弹幕 / 已存评论 / UP 主数）、实时搜索（标题 / UP 主 / BV 号 / 标签，带一键清空）、**点击卡片标签直接按标签筛选**、排序（采集时间 / 播放 / 评论 / 弹幕）、状态筛选（全部 / 正常 / 已下架）、**随机看一条**、筛选时显示「筛选到 X / Y 条」；看过的视频卡片上会显示「上次看到 mm:ss」与**续播进度条**；同样支持深色模式；顶部搜索框带 `?q=` 参数可直接跳转过滤。
 
 ## 三、遇到 412 风控怎么办
 
@@ -128,6 +131,7 @@ bilivault add BV1xxxxxxxxx
 
 `import-browser` 会把 JSON 落盘成 `comments_raw.jsonl` / `sub_cache/` / `crawl_comments.json`（`source=browser`），
 `add` 看到后直接跳过 Python 翻页，继续入库、下载头像与视频并生成查看器。
+多份导出 JSON 可以打包成一个 `.zip` 一次导入：`bilivault import-browser batch.zip`（自动跳过 `__MACOSX` 与非 JSON 文件）。
 
 详细步骤、导出 JSON 结构与 FAQ 见 [`docs/browser-crawl.md`](docs/browser-crawl.md)。
 
@@ -208,8 +212,10 @@ python -m bilivault deploy     # 2) 同步到 _pages 并推送上线（--no-push
 ## 八、路线图
 
 - [ ] 抓取侧：`--part all` 一次抓多 P 的弹幕与视频
-- [ ] 查看器：深色模式、评论区按时间范围过滤、弹幕按关键词定位到进度
-- [ ] 数据：`import-browser` 支持 zip 打包的多文件导入；楼中楼增量同步
+- [x] 查看器：深色模式、评论区按时间范围过滤、弹幕搜索高亮与仅播匹配弹幕
+- [x] 存档库：标签点击筛选、随机看一条、续播进度显示
+- [x] 数据：`import-browser` 支持 zip 打包的多文件导入
+- [ ] 数据：楼中楼增量同步
 - [ ] 发布：PyPI 自动发布工作流
 - [ ] 文档：英文 README
 

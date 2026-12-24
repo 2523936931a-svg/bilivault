@@ -223,6 +223,7 @@ def build_library(store, root: str) -> str:
             "archived_at": _archived_text(r["first_seen"]),
             "updated_at": _archived_text(r["last_seen"]),
             "duration_text": _fmt_duration(r["duration"]),
+            "duration": r["duration"] or 0,
             "view": stat.get("view", 0), "danmaku": stat.get("danmaku", 0), "reply": stat.get("reply", 0),
             "dm_saved": cnt.get("danmaku", 0), "c_saved": cnt.get("comments_all", 0),
             "c_top": cnt.get("comments_top", 0), "users": cnt.get("users", 0),

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from contextlib import redirect_stdout
 from unittest import mock
 
@@ -311,6 +312,38 @@ class TestPipeline(unittest.TestCase):
         out = self._run_cli("import-browser", os.path.join(self.tmp, "nope.json"))
         self.assertIn("找不到文件", out)
 
+    def test_import_browser_zip_multiple(self):
+        src = self._make_export_json()
+        other_bvid = "BV1ZIP000002"
+        with open(src, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        data2 = dict(data, bvid=other_bvid)
+        zpath = os.path.join(self.tmp, "batch.zip")
+        with zipfile.ZipFile(zpath, "w") as zf:
+            zf.write(src, f"bilivault-{self.bvid}-comments.json")
+            zf.writestr(f"nested/bilivault-{other_bvid}-comments.json",
+                        json.dumps(data2, ensure_ascii=False))
+            zf.writestr("__MACOSX/._junk.json", "not json")
+            zf.writestr("readme.txt", "ignore me")
+        out = self._run_cli("import-browser", zpath)
+        self.assertIn("已导入", out)
+        self.assertIn("共导入 2/2 个文件", out)
+        for bv in (self.bvid, other_bvid):
+            raw = os.path.join(self.tmp, "data", bv, "comments_raw.jsonl")
+            self.assertTrue(os.path.exists(raw))
+            lines = [l for l in _read(raw).splitlines() if l.strip()]
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(os.path.exists(os.path.join(self.tmp, "data", bv, "sub_cache", "100.json")))
+            state = _load_json(os.path.join(self.tmp, "data", bv, "crawl_comments.json"))
+            self.assertEqual(state["source"], "browser")
+
+    def test_import_browser_rejects_garbage_zip(self):
+        zpath = os.path.join(self.tmp, "empty.zip")
+        with zipfile.ZipFile(zpath, "w") as zf:
+            zf.writestr("readme.txt", "no json here")
+        out = self._run_cli("import-browser", zpath)
+        self.assertIn("没有找到可导入的 JSON", out)
+
     def test_store_counts_and_gone(self):
         self._run_cli("import-browser", self._make_export_json())
         store, new_c, gone_c, new_d, gone_d = self._seed_store()
@@ -360,8 +393,13 @@ class TestPipeline(unittest.TestCase):
         self.assertEqual(payload["meta"]["tags"], ["测试", "单元测试"])
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "viewer", "index.html")))
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "viewer", "assets", "style.css")))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "viewer", "assets", "app.js")))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "viewer", "assets", "theme.js")))
         lib_js = _read(os.path.join(self.tmp, "viewer", "library.js"))
         self.assertIn(self.bvid, lib_js)
+        lib_payload = json.loads(lib_js[len("window.__LIBRARY__ = "):].rstrip().rstrip(";"))
+        self.assertEqual(lib_payload[0]["duration"], 75)
+        self.assertEqual(lib_payload[0]["duration_text"], "1:15")
 
         # list / export 子命令
         listing = self._run_cli("list")
