@@ -176,7 +176,8 @@
   }
 
   var W = 0, H = 0, DPR = 1;
-  var dmOn = true;
+  // 弹幕开关：像 B 站一样记住上次选择（bv_dm_on = '0' 表示关闭），所有视频页共用
+  var dmOn = lsGet('bv_dm_on') !== '0';
   // 弹幕设置（持久化到 localStorage）
   var DM_CFG_KEY = 'bv_dm_cfg';
   var dmCfg = { opacity: 0.9, scale: 1, speed: 1, scroll: true, top: true, bottom: true, colorful: true, block: [] };
@@ -314,11 +315,19 @@
     drawHeat();
   }
 
+  var dmNoteBase = '';
+  function refreshDmNote() {
+    var el = $('#dmNote');
+    if (!el) return;
+    if (!dmOn) el.textContent = dmNoteBase ? '弹幕已关闭 · 点「弹幕开关」或按 D 开启' : '';
+    else el.textContent = dmNoteBase;
+  }
   function updateDmNote() {
     var n = (D.danmaku || []).length;
     $('#dmBarCount').innerHTML = ICONS.danmaku + ' 已存档弹幕 ' + fmtNum(n) + ' 条';
     $('#dmSideCount').textContent = fmtNum(n);
-    $('#dmNote').textContent = n ? ('已存档弹幕 ' + fmtNum(n) + ' 条' + (meta.status === 'notfound' ? ' · 视频已下架' : '')) : '';
+    dmNoteBase = n ? ('已存档弹幕 ' + fmtNum(n) + ' 条' + (meta.status === 'notfound' ? ' · 视频已下架' : '')) : '';
+    refreshDmNote();
   }
   updateDmNote();
 
@@ -470,11 +479,27 @@
   progress.addEventListener('pointercancel', function () { dragging = false; });
 
   // 弹幕开关 & 设置
-  $('#btnDm').onclick = function () {
-    dmOn = !dmOn;
-    this.classList.toggle('off', !dmOn);
+  function setDmOn(on, quiet) {
+    dmOn = !!on;
+    lsSet('bv_dm_on', dmOn ? '1' : '0');
+    var btn = $('#btnDm');
+    if (btn) {
+      btn.classList.toggle('off', !dmOn);
+      btn.setAttribute('aria-pressed', dmOn ? 'true' : 'false');
+      btn.title = '弹幕开关：' + (dmOn ? '开' : '关') + '（D）';
+    }
+    var sw = $('#dmSwitch');
+    if (sw) sw.checked = dmOn;
+    var bar = $('#dmFakeInput');
+    if (bar) bar.classList.toggle('dm-off', !dmOn);
+    refreshDmNote();
     if (!dmOn) { ctx.clearRect(0, 0, W, H); } else { resetDm(video.currentTime || 0); drawDm(video.currentTime || 0); }
-  };
+    if (!quiet) toast(dmOn ? '弹幕已开启' : '弹幕已关闭');
+  }
+  $('#btnDm').onclick = function () { setDmOn(!dmOn); };
+  var dmSwitchEl = $('#dmSwitch');
+  if (dmSwitchEl) dmSwitchEl.onchange = function () { setDmOn(this.checked); };
+  setDmOn(dmOn, true);
   $('#btnDmSet').onclick = function (e) {
     e.stopPropagation();
     $('#dmSettings').classList.toggle('show');

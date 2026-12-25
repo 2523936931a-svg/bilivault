@@ -90,7 +90,17 @@ img{display:block}
 .dm-toggle .check{font-size:9px;font-weight:400;border:1px solid currentColor;border-radius:2px;width:11px;height:11px;display:inline-flex;align-items:center;justify-content:center;line-height:1}
 .dm-toggle .check .icon{font-size:8px}
 .dm-toggle.off{color:rgba(255,255,255,.55)}
-.dm-toggle.off .check{opacity:.45}
+.dm-toggle.off .check{opacity:.85;border-color:rgba(255,255,255,.75)}
+.dm-toggle.off .check .icon{display:none}
+.dm-toggle.off .check::before{content:"×";font-size:11px;line-height:1}
+.dm-switch{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:400;color:var(--text2);cursor:pointer;user-select:none}
+.dm-switch input{position:absolute;opacity:0;width:0;height:0}
+.dm-switch-track{position:relative;width:32px;height:18px;border-radius:9px;background:var(--line);transition:background .18s;flex:none}
+.dm-switch-track i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .18s}
+.dm-switch input:checked + .dm-switch-track{background:#fb7299}
+.dm-switch input:checked + .dm-switch-track i{transform:translateX(14px)}
+.dm-switch input:focus-visible + .dm-switch-track{outline:2px solid var(--pink);outline-offset:2px}
+.dm-input.dm-off{opacity:.55}
 .dm-settings{position:absolute;right:10px;bottom:74px;width:250px;background:rgba(24,25,28,.94);color:#fff;border-radius:8px;padding:12px 14px;z-index:7;display:none;font-size:12px}
 .dm-settings.show{display:block}
 .dm-settings .row{display:flex;align-items:center;gap:8px;margin:7px 0}
