@@ -86,7 +86,7 @@
             </button>
             <span class="ctrl-btn time-label" id="timeLabel">00:00 / 00:00</span>
             <span class="ctrl-spacer"></span>
-            <button class="ctrl-btn dm-toggle" id="btnDm" title="弹幕开关（D）">
+            <button class="ctrl-btn dm-toggle" id="btnDm" title="弹幕开关：开（D）" aria-pressed="true">
               <span>弹</span><span class="check"><svg class="icon" viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></span>
             </button>
             <button class="ctrl-btn" id="btnDmSet" title="弹幕设置">
@@ -181,7 +181,11 @@
     <div class="dm-card">
       <div class="dm-card-head">
         <span>弹幕列表 <span class="count" id="dmSideCount"></span></span>
-        <span class="hint">点击行可跳转</span>
+        <label class="dm-switch" title="开启 / 关闭画面弹幕（快捷键 D）">
+          <span>弹幕开关</span>
+          <input type="checkbox" id="dmSwitch" aria-label="弹幕开关" checked>
+          <span class="dm-switch-track"><i></i></span>
+        </label>
       </div>
       <div class="dm-search">
         <input id="dmSearch" placeholder="搜索弹幕内容 / 发送者哈希" autocomplete="off">
@@ -190,7 +194,7 @@
       <div class="dm-search-extra" id="dmSearchExtra" hidden>
         <label title="开启后播放器只渲染匹配搜索词的弹幕"><input type="checkbox" id="dmOnlyMatch"> 播放器仅显示匹配弹幕</label>
       </div>
-      <div class="dm-table" id="dmTable">
+      <div class="dm-table" id="dmTable" title="点击任意行可跳转到对应进度">
         <div class="dm-row head"><span>时间</span><span>弹幕内容</span><span class="d">发送时间</span></div>
         <div id="dmRows"></div>
       </div>
