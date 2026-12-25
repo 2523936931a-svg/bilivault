@@ -5,6 +5,8 @@
     python -m bilivault add <BV号|链接>     抓取并生成离线查看器（可重复执行做增量同步）
     python -m bilivault build [BV号]        用已有数据重建查看器
     python -m bilivault list                列出所有存档
+    python -m bilivault search <关键词>     在所有存档的评论和弹幕里搜索
+    python -m bilivault doctor              体检：数据库 / 存档文件 / 查看器完整性
     python -m bilivault serve [--port N]    本地静态服务器预览
 """
 from __future__ import annotations
@@ -670,6 +672,137 @@ def _fmt_duration(sec) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+def _snippet(text: str, kw: str, width: int = 80) -> str:
+    """把一段文本压成单行，并在关键词附近截取上下文。"""
+    s = " ".join(str(text or "").split())
+    if not s:
+        return ""
+    if len(s) <= width:
+        return s
+    pos = s.lower().find((kw or "").lower())
+    if pos < 0:
+        return s[:width] + "…"
+    start = max(0, pos - max(0, width - len(kw)) // 2)
+    end = min(len(s), start + width)
+    start = max(0, end - width)
+    return ("…" if start > 0 else "") + s[start:end] + ("…" if end < len(s) else "")
+
+
+def cmd_search(args):
+    """跨存档搜索评论与弹幕（子串匹配，不区分 ASCII 大小写）。"""
+    root = os.path.abspath(args.root)
+    kw = (args.keyword or "").strip()
+    if not kw:
+        log("请提供要搜索的关键词。")
+        return
+    store = Store(os.path.join(root, "archive.db"))
+    res = store.search(kw, bvid=args.bvid, scope=args.scope, limit=args.limit)
+    if args.json:
+        log(json.dumps(res, ensure_ascii=False, indent=1))
+        return
+    if not res["comment_total"] and not res["danmaku_total"]:
+        log(f"没有找到包含「{kw}」的评论或弹幕。")
+        return
+    truncated = res["comment_total"] > len(res["comments"]) or res["danmaku_total"] > len(res["danmaku"])
+    log(f"搜索「{kw}」：匹配评论 {res['comment_total']} 条、弹幕 {res['danmaku_total']} 条"
+        + (f"（每类最多显示 {args.limit} 条，可用 --limit 调整）" if truncated else ""))
+    if res["comments"]:
+        log("")
+        log(f"── 评论（共 {res['comment_total']} 条）──")
+        for i, c in enumerate(res["comments"], 1):
+            badges = ["主评论" if c.get("is_top") else "楼中楼"]
+            if c.get("gone_at"):
+                badges.append("已消失")
+            loc = f" · IP {c['ip_location']}" if c.get("ip_location") else ""
+            log(f"{i:>2}. 《{_snippet(c.get('title'), kw, 34)}》 @{c.get('uname') or '匿名用户'}"
+                f" · 赞 {c.get('like_count') or 0} · {_fmt_ts(c.get('ctime'))}{loc} · {'/'.join(badges)}")
+            log(f"    {_snippet(c.get('message'), kw, 96)}")
+    if res["danmaku"]:
+        log("")
+        log(f"── 弹幕（共 {res['danmaku_total']} 条）──")
+        for i, d in enumerate(res["danmaku"], 1):
+            t = max(0, int(d.get("progress_ms") or 0) // 1000)
+            h, rem = divmod(t, 3600)
+            m, s = divmod(rem, 60)
+            stamp = f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+            gone = " · 已消失" if d.get("gone_at") else ""
+            log(f"{i:>2}. [{stamp}] 《{_snippet(d.get('title'), kw, 34)}》{gone}")
+            log(f"    {_snippet(d.get('content'), kw, 96)}")
+
+
+def cmd_doctor(args):
+    """体检：检查数据库完整性、每条存档的数据文件与查看器是否齐全，并给出修复建议。"""
+    root = os.path.abspath(args.root)
+    db_path = os.path.join(root, "archive.db")
+    if not os.path.exists(db_path):
+        log(f"! 找不到数据库：{db_path}（还没有存档，先运行 python -m bilivault add <BV号>）")
+        return
+    store = Store(db_path)
+    problems: list[str] = []
+    warnings: list[str] = []
+    try:
+        integrity = store.db.execute("PRAGMA integrity_check").fetchone()[0]
+    except Exception as e:
+        integrity = str(e)
+    log(f"数据库：{db_path}（{os.path.getsize(db_path) / 1048576:.1f} MB）· integrity_check = {integrity}")
+    if integrity != "ok":
+        problems.append(f"SQLite integrity_check 未通过：{integrity}")
+    rows = store.list_videos()
+    total_dm = total_c = 0
+    for r in rows:
+        bvid = r["bvid"]
+        cnt = store.counts_for(bvid)
+        total_dm += cnt["danmaku"]
+        total_c += cnt["comments_all"]
+        data_dir = os.path.join(root, "data", bvid)
+        if not os.path.isdir(data_dir):
+            problems.append(f"{bvid}：缺少 data/{bvid} 目录")
+        else:
+            if not os.path.exists(os.path.join(data_dir, "cover.jpg")):
+                warnings.append(f"{bvid}：缺少封面 cover.jpg")
+            vid = os.path.join(data_dir, "video.mp4")
+            if not os.path.exists(vid) or os.path.getsize(vid) <= 10000:
+                warnings.append(f"{bvid}：没有本地视频文件（纯文字存档）")
+            elif os.path.getsize(vid) > PAGES_FILE_LIMIT:
+                warnings.append(f"{bvid}：视频 {os.path.getsize(vid) / 1048576:.1f} MB 超过 GitHub Pages 100 MB 上限，"
+                                "deploy 会被拒收，可用 --max-height 720 重新下载")
+        vdir = os.path.join(root, "viewer", "v", bvid)
+        if not os.path.exists(os.path.join(vdir, "index.html")):
+            problems.append(f"{bvid}：查看器未构建（缺少 viewer/v/{bvid}/index.html），运行 build 可修复")
+        elif not os.path.exists(os.path.join(vdir, "data.js")):
+            problems.append(f"{bvid}：查看器缺少 data.js，运行 build 可修复")
+        flag = "已下架" if (r["status"] or "normal") == "notfound" else "正常"
+        log(f"  {bvid}  [{flag}]  《{(r['title'] or '')[:30]}》  弹幕 {cnt['danmaku']} · "
+            f"评论 {cnt['comments_all']}（一级 {cnt['comments_top']} + 楼中楼 {cnt['comments_sub']}）· "
+            f"已消失 {cnt['comments_gone'] + cnt['danmaku_gone']}")
+    data_root = os.path.join(root, "data")
+    if os.path.isdir(data_root):
+        known = {r["bvid"] for r in rows}
+        orphans = [d for d in sorted(os.listdir(data_root))
+                   if d.startswith("BV") and os.path.isdir(os.path.join(data_root, d)) and d not in known]
+        if orphans:
+            warnings.append("data/ 下有未入库的存档目录：" + "、".join(orphans))
+    lib_js = os.path.join(root, "viewer", "library.js")
+    if rows and not os.path.exists(lib_js):
+        problems.append("viewer/library.js 不存在（存档库首页未构建），运行 build 可修复")
+    elif rows:
+        try:
+            txt = open(lib_js, "r", encoding="utf-8").read()
+        except Exception:
+            txt = ""
+        missing = [r["bvid"] for r in rows if r["bvid"] not in txt]
+        if missing:
+            problems.append("viewer/library.js 里缺少存档：" + "、".join(missing) + "（运行 build 可修复）")
+    log("")
+    log(f"汇总：{len(rows)} 条存档 · 弹幕 {total_dm} 条 · 评论 {total_c} 条 · 问题 {len(problems)} 个 · 提醒 {len(warnings)} 条")
+    for p in problems:
+        log("  [问题] " + p)
+    for w in warnings:
+        log("  [提醒] " + w)
+    if not problems and not warnings:
+        log("一切正常，项目很健康。")
+
+
 def cmd_export(args):
     root = os.path.abspath(args.root)
     store = Store(os.path.join(root, "archive.db"))
@@ -907,6 +1040,17 @@ def main(argv=None):
     p_e.add_argument("--with-danmaku", action="store_true", help="Markdown 里附带弹幕列表")
     p_e.add_argument("--out", default="", help="输出文件路径（默认 export/<bvid>.md|json）")
     p_e.set_defaults(func=cmd_export)
+
+    p_se = sub.add_parser("search", help="在所有存档的评论和弹幕里搜索关键词")
+    p_se.add_argument("keyword", help="要搜索的关键词（子串匹配，不区分 ASCII 大小写）")
+    p_se.add_argument("--bvid", default="", help="只搜索某个 BV 号")
+    p_se.add_argument("--scope", choices=["all", "comment", "danmaku"], default="all", help="搜索范围（默认全部）")
+    p_se.add_argument("--limit", type=int, default=20, help="每类最多显示多少条（默认 20）")
+    p_se.add_argument("--json", action="store_true", help="输出 JSON，便于脚本处理")
+    p_se.set_defaults(func=cmd_search)
+
+    p_doc = sub.add_parser("doctor", help="体检：检查数据库、存档文件与查看器是否完整")
+    p_doc.set_defaults(func=cmd_doctor)
 
     p_ib = sub.add_parser("import-browser", help="导入 tools/browser-crawl.js 导出的评论 JSON / zip，供 add 直接复用")
     p_ib.add_argument("file", help="浏览器导出的 bilivault-<BV号>-comments.json，或包含多份导出 JSON 的 .zip")

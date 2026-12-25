@@ -1,0 +1,44 @@
+name: 🐛 Bug 反馈 / Bug report
+description: 使用中遇到报错或异常行为
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请**不要**在 Issue 中粘贴 Cookie、SESSDATA、bili_jct 或他人的个人隐私信息。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 请描述实际现象与期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 运行 `python -m bilivault ...`
+        2. 打开 `...`
+        3. 看到 ...
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      placeholder: "BiliVault v1.3.0 · Windows 11 · Python 3.13 · Chrome 最新版"
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图
+      description: 贴上报错输出或截图（注意打码隐私信息）
+      render: bash
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 自查
+      options:
+        - label: 已经搜索过已有 Issue，没有重复
+        - label: 已尝试 `python -m bilivault doctor` 并确认版本为最新

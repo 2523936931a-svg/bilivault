@@ -259,6 +259,44 @@ class Store:
             self.db.commit()
         return len(gone)
 
+    # ---------- 全文搜索（跨存档搜索评论 + 弹幕） ----------
+    def search(self, keyword: str, bvid: str = "", scope: str = "all", limit: int = 20) -> dict:
+        """在所有存档的评论正文与弹幕内容里做子串搜索，返回匹配结果与总数。"""
+        kw = (keyword or "").strip()
+        out = {"keyword": kw, "comments": [], "danmaku": [], "comment_total": 0, "danmaku_total": 0}
+        if not kw:
+            return out
+        like = "%" + kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        lim = max(1, min(int(limit or 20), 500))
+        if scope in ("all", "comment"):
+            where = "c.message LIKE ? ESCAPE '\\'"
+            params: list = [like]
+            if bvid:
+                where += " AND c.bvid=?"
+                params.append(bvid)
+            base = ("FROM comments c JOIN videos v ON v.bvid=c.bvid "
+                    "LEFT JOIN users u ON u.mid=c.mid WHERE " + where)
+            out["comment_total"] = int(self.db.execute("SELECT COUNT(*) " + base, params).fetchone()[0] or 0)
+            rows = self.db.execute(
+                "SELECT c.rpid, c.bvid, c.mid, c.message, c.ctime, c.like_count, c.is_top, c.ip_location, "
+                "c.gone_at, v.title, COALESCE(u.uname, '') AS uname " + base +
+                " ORDER BY (c.gone_at IS NOT NULL) ASC, c.like_count DESC, c.ctime DESC LIMIT ?",
+                params + [lim]).fetchall()
+            out["comments"] = [dict(r) for r in rows]
+        if scope in ("all", "danmaku"):
+            where = "d.content LIKE ? ESCAPE '\\'"
+            params = [like]
+            if bvid:
+                where += " AND d.bvid=?"
+                params.append(bvid)
+            base = "FROM danmaku d JOIN videos v ON v.bvid=d.bvid WHERE " + where
+            out["danmaku_total"] = int(self.db.execute("SELECT COUNT(*) " + base, params).fetchone()[0] or 0)
+            rows = self.db.execute(
+                "SELECT d.dmid, d.bvid, d.progress_ms, d.content, d.ctime, d.mid_hash, d.gone_at, v.title " + base +
+                " ORDER BY d.progress_ms ASC, d.dmid ASC LIMIT ?", params + [lim]).fetchall()
+            out["danmaku"] = [dict(r) for r in rows]
+        return out
+
     # ---------- 同步记录 ----------
     def add_run(self, bvid, started, finished, new_c, gone_c, new_d, gone_d, note=""):
         self.db.execute(

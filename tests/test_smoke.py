@@ -418,6 +418,39 @@ class TestPipeline(unittest.TestCase):
         self.assertIn("顶楼带楼中楼", md)
         self.assertIn("hello & hi", md)
 
+    def test_search_and_doctor(self):
+        self._run_cli("import-browser", self._make_export_json())
+        store, *_ = self._seed_store()
+        with open(os.path.join(self.data_dir, "video.mp4"), "wb") as f:
+            f.write(b"fake-mp4-bytes" * 32)
+        render.build_video(store, self.tmp, self.bvid)
+        render.build_library(store, self.tmp)
+
+        out = self._run_cli("search", "顶楼")
+        self.assertIn("匹配评论", out)
+        self.assertIn("顶楼带楼中楼", out)
+        self.assertIn("主评论", out)
+
+        out2 = self._run_cli("search", "hello", "--scope", "danmaku")
+        self.assertIn("hello & hi", out2)
+        self.assertIn("弹幕（共 1 条）", out2)
+
+        out3 = self._run_cli("search", "百分之百不存在", "--json")
+        payload = json.loads(out3)
+        self.assertEqual(payload["comment_total"], 0)
+        self.assertEqual(payload["danmaku_total"], 0)
+
+        # LIKE 通配符应被转义：字面 "%" 不应匹配全部评论
+        out4 = self._run_cli("search", "%", "--json")
+        self.assertEqual(json.loads(out4)["comment_total"], 0)
+        out5 = self._run_cli("search", "顶楼", "--bvid", "BV1OTHER0001", "--json")
+        self.assertEqual(json.loads(out5)["comment_total"], 0)
+
+        doc = self._run_cli("doctor")
+        self.assertIn("integrity_check = ok", doc)
+        self.assertIn("问题 0 个", doc)
+        self.assertIn("《测试视频标题》", doc)
+
 
 if __name__ == "__main__":
     unittest.main()

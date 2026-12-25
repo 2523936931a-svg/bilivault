@@ -1,5 +1,30 @@
 # 更新日志
 
+## v1.3.0 — 2026-12-25
+
+### 新增
+
+- **跨存档全文搜索 `bilivault search <关键词>`**：在所有已存档的一级评论、楼中楼与弹幕里做子串搜索
+  （`%` `_` 等通配符已转义，不区分 ASCII 大小写），结果按点赞/时间排序并显示关键词上下文；
+  支持 `--bvid`、`--scope all|comment|danmaku`、`--limit N`、`--json`。
+- **项目体检 `bilivault doctor`**：检查 SQLite `integrity_check`、每条存档的 data 目录 / 封面 / 视频、
+  查看器是否已构建、`library.js` 是否漏条目、超过 GitHub Pages 100 MB 上限的视频，并汇总问题与修复建议。
+- **英文 README**（`README.en.md`，中英顶部互链）、`CONTRIBUTING.md`、Issue 模板（Bug / Feature）
+  与 PR 模板；README 新增「为什么是 BiliVault」对比表、Mermaid 架构图、`search` 示例与参与贡献指南。
+- **移动端适配**：≤480px 时自动隐藏截屏 / 画中画 / 宽屏按钮并收紧播放器控件间距，存档库改为单列、
+  搜索框整行显示，手机浏览器不再横向溢出。
+- CI 新增 `package` 任务：`python -m build` 打包后在干净环境安装 wheel 并冒烟运行 CLI；
+  测试任务补充新子命令 `--help` 检查，并加只读权限与并发取消。
+
+### 修复
+
+- 移动端播放器最后一个「宽屏」按钮溢出播放器边界的问题（通过窄屏精简按钮解决）。
+
+### 测试
+
+- `tests/test_smoke.py` 增至 17 个用例：新增 `search`（评论 / 弹幕 / `--json` / 通配符转义 / `--bvid` 过滤）
+  与 `doctor` 体检断言。
+
 ## v1.2.1 — 2026-12-25
 
 ### 新增
