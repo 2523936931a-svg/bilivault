@@ -11,6 +11,8 @@
 把哔哩哔哩的视频、弹幕、评论区（含楼中楼、发言者昵称/头像/等级/IP 属地/点赞）完整抓下来，
 在本地生成一个**高还原 B 站桌面视频页**的纯静态网页。原视频下架后，这个存档依然可以离线打开、正常浏览。
 
+> **不想用 Git？** 直接下载 [分享包（推荐，含新手说明）](https://github.com/2523936931a-svg/bilivault/releases/latest)，或点页面右上角 **Code → Download ZIP**；解压后先看 [`START-HERE.txt`](START-HERE.txt)。也可以点 **Use this template** 复制成自己的仓库。
+
 - 纯 Python 标准库抓取（无需 `requests` / `protobuf`），数据存 SQLite
 - 生成纯静态 `viewer/` 目录，可直接双击 `index.html` 打开，也可整包丢到 GitHub Pages / Cloudflare Pages
 - 反复 `add` 同一个视频即为**增量同步**：新评论/弹幕入库，消失的评论/弹幕标记为「已消失（gone）」但**永不删除**
