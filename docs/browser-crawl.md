@@ -39,7 +39,7 @@ bilivault import-browser Downloads/bilivault-BV1xxxxxxxxx-comments.json
 # 或者： python -m bilivault import-browser ...
 ```
 
-它会在 `data/<BV号>/` 下生成 `add` 能直接复用的三样东西：
+它会在 `data/<视频标题_BV号>/` 下生成 `add` 能直接复用的三样东西：
 
 | 文件 | 说明 |
 |---|---|

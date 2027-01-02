@@ -101,8 +101,7 @@ def _warn_if_oversize(path: str):
 
 
 def _download_video(root: str, bvid: str, page: int = 1, max_height: int = 1080) -> bool:
-    data_dir = os.path.join(root, "data", bvid)
-    os.makedirs(data_dir, exist_ok=True)
+    data_dir = fsutil.ensure_video_data_dir(root, bvid)
     out_mp4 = os.path.join(data_dir, "video.mp4" if page <= 1 else f"video_p{page}.mp4")
     if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 10000:
         log(f"  视频已存在，跳过下载（{os.path.getsize(out_mp4) / 1048576:.1f} MB）")
@@ -110,7 +109,7 @@ def _download_video(root: str, bvid: str, page: int = 1, max_height: int = 1080)
         return True
     yt = shutil.which("yt-dlp") or shutil.which("yt-dlp.exe")
     if not yt:
-        log("  ! 没有找到 yt-dlp，跳过视频下载（稍后可重新 add 或手动放入 data/<bvid>/video.mp4）")
+        log("  ! 没有找到 yt-dlp，跳过视频下载（稍后可重新 add 或手动放入 data/<视频标题_BV号>/video.mp4）")
         return False
     url = f"https://www.bilibili.com/video/{bvid}" + (f"?p={page}" if page > 1 else "")
     cmd = [
@@ -149,7 +148,7 @@ def _download_video(root: str, bvid: str, page: int = 1, max_height: int = 1080)
 
 
 def _crawl_comment_pages(client: BiliClient, aid: int, bvid: str, data_dir: str, max_pages: int = 0) -> dict:
-    """把所有一级评论分页写入 data/<bvid>/comments_raw.jsonl，支持断点续抓。
+    """把所有一级评论分页写入 data/<视频标题>_<BV号>/comments_raw.jsonl，支持断点续抓。
 
     返回 state：{next_offset, page, done, all_count, seen_offsets, pinned_written, got}
     """
@@ -265,8 +264,7 @@ def _add_one(args, root, store, target):
         cid = pages[page_no - 1].get("cid") or cid
         duration = pages[page_no - 1].get("duration") or duration
         log(f"  多 P 视频：弹幕 / 视频按第 {page_no} P（cid {cid}）抓取")
-    data_dir = os.path.join(root, "data", bvid)
-    os.makedirs(data_dir, exist_ok=True)
+    data_dir = fsutil.ensure_video_data_dir(root, bvid, view.get("title") or "")
 
     log("=" * 64)
     log(f"BiliVault · {bvid}  《{view.get('title')}》")
@@ -310,7 +308,7 @@ def _add_one(args, root, store, target):
     gone_d = store.finalize_danmaku(bvid, seen_d)
     log(f"  一级评论抓取完成：{state['page']} 页，约 {state['got']} 条（含置顶）；弹幕本轮不可见 {gone_d} 条")
 
-    # 4) 归一化 + 楼中楼（每条主评论的楼中楼结果缓存在 data/<bvid>/sub_cache/<rpid>.json）
+    # 4) 归一化 + 楼中楼（每条主评论的楼中楼结果缓存在 data/<视频标题_BV号>/sub_cache/<rpid>.json）
     log("[4/6] 解析评论并抓取楼中楼回复…")
     tops: list[dict] = []
     with open(os.path.join(data_dir, "comments_raw.jsonl"), "r", encoding="utf-8") as f:
@@ -754,9 +752,9 @@ def cmd_doctor(args):
         cnt = store.counts_for(bvid)
         total_dm += cnt["danmaku"]
         total_c += cnt["comments_all"]
-        data_dir = os.path.join(root, "data", bvid)
-        if not os.path.isdir(data_dir):
-            problems.append(f"{bvid}：缺少 data/{bvid} 目录")
+        data_dir = fsutil.find_video_data_dir(root, bvid, r["title"] or "")
+        if not data_dir:
+            problems.append(f"{bvid}：缺少 data/<视频标题>_{bvid} 目录")
         else:
             if not os.path.exists(os.path.join(data_dir, "cover.jpg")):
                 warnings.append(f"{bvid}：缺少封面 cover.jpg")
@@ -778,10 +776,16 @@ def cmd_doctor(args):
     data_root = os.path.join(root, "data")
     if os.path.isdir(data_root):
         known = {r["bvid"] for r in rows}
-        orphans = [d for d in sorted(os.listdir(data_root))
-                   if d.startswith("BV") and os.path.isdir(os.path.join(data_root, d)) and d not in known]
-        if orphans:
-            warnings.append("data/ 下有未入库的存档目录：" + "、".join(orphans))
+        orphan_dirs = []
+        for d in sorted(os.listdir(data_root)):
+            path = os.path.join(data_root, d)
+            if not os.path.isdir(path) or d in ("avatars", "emotes"):
+                continue
+            bv = fsutil.bvid_from_dirname(d)
+            if not bv or bv not in known:
+                orphan_dirs.append(d)
+        if orphan_dirs:
+            warnings.append("data/ 下有未入库的存档目录：" + "、".join(orphan_dirs))
     lib_js = os.path.join(root, "viewer", "library.js")
     if rows and not os.path.exists(lib_js):
         problems.append("viewer/library.js 不存在（存档库首页未构建），运行 build 可修复")
@@ -904,7 +908,7 @@ def _import_browser_one(root: str, data: dict, bvid_arg: str = "") -> str:
     subs = data.get("subs") or {}
     if not tops:
         raise ValueError("JSON 里没有 tops（一级评论），无法导入")
-    data_dir = os.path.join(root, "data", bvid)
+    data_dir = fsutil.ensure_video_data_dir(root, bvid)
     sub_dir = os.path.join(data_dir, "sub_cache")
     os.makedirs(sub_dir, exist_ok=True)
     jsonl_file = os.path.join(data_dir, "comments_raw.jsonl")

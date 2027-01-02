@@ -183,6 +183,18 @@ class TestFsUtil(unittest.TestCase):
                                          os.path.join(dst, "index.html")))
         self.assertFalse(os.path.exists(os.path.join(dst, "stale.txt")))
 
+    def test_video_data_dir_uses_title_and_renames_legacy(self):
+        bv = "BV1AbCdEfGhJ"
+        legacy = os.path.join(self.tmp, "data", bv)
+        os.makedirs(legacy)
+        title = "测试/标题:一"
+        path = fsutil.ensure_video_data_dir(self.tmp, bv, title)
+        self.assertEqual(os.path.basename(path), fsutil.data_dir_name(bv, title))
+        self.assertTrue(os.path.isdir(path))
+        self.assertFalse(os.path.exists(legacy))
+        self.assertNotIn("/", os.path.basename(path))
+        self.assertEqual(fsutil.find_video_data_dir(self.tmp, bv, title), path)
+
     def test_download_video_max_height_and_oversize_warning(self):
         data_dir = os.path.join(self.tmp, "data", "BV1DL0000001")
         os.makedirs(data_dir, exist_ok=True)

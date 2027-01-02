@@ -79,7 +79,7 @@ def build_video(store, root: str, bvid: str) -> str:
     _ensure_dir(avatars_dir)
     _ensure_dir(emotes_dir)
 
-    data_dir = os.path.join(root, "data", bvid)
+    data_dir = fsutil.find_video_data_dir(root, bvid, v.get("title") or "") or os.path.join(root, "data", fsutil.data_dir_name(bvid, v.get("title") or ""))
     avatar_cache = os.path.join(root, "data", "avatars")
     emote_cache = os.path.join(root, "data", "emotes")
 

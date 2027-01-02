@@ -159,8 +159,8 @@ $ python -m bilivault search 伊朗 --limit 3
 **Python 端已做的防护**
 
 - `api.py` 遇到 412 会全局冷却（60s → 120s → …）后重试；`cli.py` 识别到「首页不足 10 条但 total 很大」的截断响应时直接报错退出，**不会**把截断数据当成完整快照去误标 `gone`。
-- 一级评论每抓完一页都会落盘到 `data/<bvid>/comments_raw.jsonl` 并更新 `data/<bvid>/crawl_comments.json`；中途失败后再次执行同一条 `add` 命令即可从断点继续。
-- 楼中楼每条主评论的结果缓存在 `data/<bvid>/sub_cache/<rpid>.json`，重跑不会重复请求。
+- 一级评论每抓完一页都会落盘到 `data/<视频标题_BV号>/comments_raw.jsonl` 并更新 `data/<视频标题_BV号>/crawl_comments.json`；中途失败后再次执行同一条 `add` 命令即可从断点继续。
+- 楼中楼每条主评论的结果缓存在 `data/<视频标题_BV号>/sub_cache/<rpid>.json`，重跑不会重复请求。
 
 **兜底方案：浏览器抓取助手**（Python 直连持续被截断时用）
 
@@ -179,7 +179,7 @@ bilivault add BV1xxxxxxxxx
 
 详细步骤、导出 JSON 结构与 FAQ 见 [`docs/browser-crawl.md`](docs/browser-crawl.md)。
 
-手动格式（不用脚本时）：把 `data/<bvid>/crawl_comments.json` 写成
+手动格式（不用脚本时）：把 `data/<视频标题_BV号>/crawl_comments.json` 写成
 `{"next_offset":"","page":0,"done":true,"all_count":0,"seen_offsets":[],"pinned_written":true,"source":"browser"}`
 并自行准备 `comments_raw.jsonl`（每行 `{"pinned":bool,"rank_hot":int,"r":<接口原始 reply 对象>}`），`add` 会直接使用这份 raw 数据继续后续流程。
 
@@ -228,7 +228,7 @@ config/cookies.txt         # 可选
 
 - **评论**：一级评论按「热门」游标全量翻页；楼中楼按 `rcount` 全量抓取（主评论里内嵌的预览不足时才请求 `reply/reply`）。每条评论保存：rpid、发送者 mid、昵称、头像、等级、性别、大会员状态、正文（含表情占位 `[表情名]`）、时间、点赞、回复数、IP 属地、UP 是否点赞/回复。
 - **弹幕**：`x/v2/dm/web/seg.so` protobuf 分段（每段 6 分钟）。保存：progress、mode、fontsize、color、ctime、正文、dmid、`mid_hash`。B 站弹幕接口**只返回发送者 UID 的 CRC32 哈希（8 位十六进制）**，不提供昵称——所以弹幕列表里的「发送者」只能显示这串哈希，无法还原成用户名。
-- **多 P 视频**：默认抓第一 P 的弹幕与视频（`view.cid`）；`add --page N` 可指定第 N P 的弹幕（视频另存为 `data/<bvid>/video_pN.mp4`，查看器只内嵌 `video.mp4`）。评论是视频维度的，不分 P。
+- **多 P 视频**：默认抓第一 P 的弹幕与视频（`view.cid`）；`add --page N` 可指定第 N P 的弹幕（视频另存为 `data/<视频标题_BV号>/video_pN.mp4`，查看器只内嵌 `video.mp4`）。评论是视频维度的，不分 P。
 - **下架检测**：`python -m bilivault sync` 会刷新全部存档的元数据；若 `view` 接口返回不可访问（-404 / -403 等），自动把 `videos.status` 标为 `notfound` 并重建查看器，页面和存档库卡片会显示「已下架 · 本地快照」，已有数据不受影响。
 - **增量同步语义**：重复 `add` 时，新出现的评论/弹幕写入；旧快照里这轮没见到的标 `gone_at`（查看器里显示为「已消失」/「已不可见」）但不会删库。
 - **合规提醒**：评论区含其他用户的公开信息（昵称、头像、IP 属地），弹幕/视频有版权。自用离线备份没问题；**公开部署到公网前请自行评估**，且不要用于商业用途、不要提供视频下载。

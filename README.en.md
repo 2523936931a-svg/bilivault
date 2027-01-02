@@ -137,7 +137,7 @@ Anonymous access is enough for most videos. To raise rate limits, provide your l
 Aggressive scraping can trigger `HTTP 412` followed by stub responses (2–3 comments with `is_end=true`).
 
 - The Python client cools down and retries on 412; `cli.py` detects obviously truncated first pages and aborts instead of marking comments as *gone*.
-- Top-level comment pages are flushed to `data/<bvid>/comments_raw.jsonl` after every page; simply re-run `add` to resume. Reply caches live in `data/<bvid>/sub_cache/<rpid>.json`.
+- Top-level comment pages are flushed to `data/<title_BV>/comments_raw.jsonl` after every page; simply re-run `add` to resume. Reply caches live in `data/<title_BV>/sub_cache/<rpid>.json`.
 - **Fallback: browser crawler** — open the video page, paste [`tools/browser-crawl.js`](tools/browser-crawl.js) into the DevTools console; it crawls every top-level comment and nested reply using the page's own session and downloads `bilivault-<BV>-comments.json`. Then:
 
 ```bash
@@ -172,7 +172,7 @@ bilivault/                 # Python package
 tools/browser-crawl.js     # in-browser comment crawler (HTTP 412 fallback)
 tests/test_smoke.py        # offline unit tests (unittest, no network)
 docs/                      # browser-crawl guide + screenshots
-data/<BV>/                 # cover.jpg, up.jpg, video.mp4, emotes.json, comments_raw.jsonl, sub_cache/
+data/<title_BV>/          # cover.jpg, up.jpg, video.mp4, emotes.json, comments_raw.jsonl, sub_cache/
 archive.db                 # main SQLite database (comments are never deleted, only marked gone)
 viewer/                    # generated static site
 _pages/                    # local working copy of the gh-pages branch (created by deploy)
